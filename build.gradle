@@ -86,3 +86,20 @@ tasks.named('jacocoTestCoverageVerification') {
         }
     }
 }
+
+// 로컬 실행용: ./gradlew bootRun 때 .env 값을 환경변수로 넣는다.
+// 이미 설정된 OS 환경변수가 있으면 그것을 우선한다. .env는 Git에 올리지 않는다.
+tasks.named('bootRun') {
+    def envFile = file('.env')
+    if (envFile.exists()) {
+        envFile.readLines('UTF-8')
+            .collect { it.trim() }
+            .findAll { it && !it.startsWith('#') && it.contains('=') }
+            .each { line ->
+                def (key, value) = line.split('=', 2)*.trim()
+                if (System.getenv(key) == null) {
+                    environment key, value
+                }
+            }
+    }
+}
