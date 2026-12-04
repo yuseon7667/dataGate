@@ -1,0 +1,10 @@
+# 로컬 개발용: docker compose up -d 로 MySQL·Redis를 띄운 뒤 사용
+# DB_USERNAME, DB_PASSWORD 는 .env 또는 IDE 실행 환경변수로 넣는다 (코드에 쓰지 않음)
+decorator:
+  datasource:
+    p6spy:
+      enable-logging: true
+
+logging:
+  level:
+    com.datagate: debug

@@ -1,0 +1,5 @@
+# 테스트용: DB·Redis 접속 정보는 Testcontainers(@ServiceConnection)가 주입한다
+spring:
+  datasource:
+    username: test
+    password: test
