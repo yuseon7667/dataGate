@@ -1,5 +1,19 @@
 # 로컬 개발용: docker compose up -d 로 MySQL·Redis를 띄운 뒤 사용
 # DB_USERNAME, DB_PASSWORD 는 .env 또는 IDE 실행 환경변수로 넣는다 (코드에 쓰지 않음)
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/datagate?serverTimezone=Asia/Seoul&characterEncoding=UTF-8}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+
 decorator:
   datasource:
     p6spy:
@@ -8,3 +22,5 @@ decorator:
 logging:
   level:
     com.datagate: debug
+    org.hibernate.SQL: debug
+    org.hibernate.orm.jdbc.bind: trace
