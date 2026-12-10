@@ -3,3 +3,7 @@ spring:
   datasource:
     username: test
     password: test
+
+# 테스트 전용 서명 키. 운영·로컬 키가 아니며, CI가 Secrets 없이 테스트를 돌릴 수 있게 고정값을 둔다.
+jwt:
+  secret: test-only-jwt-secret-not-for-production-0123456789

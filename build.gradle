@@ -28,6 +28,8 @@ dependencies {
     // Web / Security / Validation / Actuator
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-security'
+    // JWT 발급·검증 (Nimbus JOSE). Bearer 토큰 검증 필터는 Spring Security가 제공한다
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
