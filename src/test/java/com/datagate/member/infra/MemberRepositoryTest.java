@@ -53,8 +53,8 @@ class MemberRepositoryTest {
 
     @BeforeEach
     void setUp() {
-        tenantA = tenantRepository.save(new Tenant("테넌트A", TenantPlan.FREE));
-        tenantB = tenantRepository.save(new Tenant("테넌트B", TenantPlan.PRO));
+        tenantA = tenantRepository.save(new Tenant("테넌트A", "tenant-a", TenantPlan.FREE));
+        tenantB = tenantRepository.save(new Tenant("테넌트B", "tenant-b", TenantPlan.PRO));
     }
 
     @Test

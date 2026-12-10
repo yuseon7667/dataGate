@@ -40,9 +40,9 @@ class DataGateApplicationTests {
     }
 
     @Test
-    @DisplayName("정의되지 않은 경로는 막혀 있다")
+    @DisplayName("토큰 없이 보호된 경로를 부르면 401이다 (FR-01)")
     void unknownPathIsDenied() throws Exception {
         mockMvc.perform(get("/api/anything"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 }

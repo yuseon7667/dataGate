@@ -15,7 +15,7 @@ class MemberTest {
 
     private static final String HASH = "$2a$10$abcdefghijklmnopqrstuv";
 
-    private final Tenant tenant = new Tenant("데이터게이트", TenantPlan.FREE);
+    private final Tenant tenant = new Tenant("데이터게이트", "datagate", TenantPlan.FREE);
 
     @Test
     @DisplayName("회원을 만들면 상태는 ACTIVE이고 테넌트에 소속된다")
