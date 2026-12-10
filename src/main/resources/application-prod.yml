@@ -1,0 +1,10 @@
+# 운영용: 접속 정보는 전부 환경변수(EC2 / GitHub Secrets)로 넣는다. 이 파일에 실제 값을 쓰지 않는다.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}

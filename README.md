@@ -17,8 +17,11 @@ Java 21, Spring Boot 4.2, Gradle, Spring Security, Spring Data JPA, QueryDSL, My
 ```bash
 cp .env.example .env          # 값 채우기 (Windows: copy .env.example .env)
 docker compose up -d          # 로컬 MySQL·Redis
-./gradlew bootRun             # DB_USERNAME, DB_PASSWORD 환경변수 필요
+./gradlew bootRun             # .env 값을 환경변수로 자동 주입 (build.gradle)
 ```
+
+- IDE에서 메인 클래스를 바로 실행할 때는 `.env`가 자동으로 읽히지 않는다. 실행 설정에 환경변수를 넣거나 Gradle `bootRun`으로 실행한다.
+- Windows에 MySQL을 직접 설치해 두었다면 3306 포트가 겹친다. 그 MySQL 서비스를 중지하거나 compose 포트를 바꾼다.
 
 - Health: http://localhost:8080/actuator/health
 - Swagger UI: http://localhost:8080/swagger-ui.html

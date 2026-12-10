@@ -46,6 +46,8 @@ com.datagate
 
 각 도메인 패키지는 `domain / application(service) / api(controller) / infra(repository)` 로 나눈다.
 
+**예외: `com.datagate.study`** — JPA 학습용 실습 패키지(main에 머지하지 않음). 위 하위 패키지 구조, 표준용어 접미사, 테스트 assert 규칙을 적용하지 않는다.
+
 ## 코드 규칙
 
 - **표준용어**: 컬럼명 접미사 `_cd`(코드), `_nm`(이름), `_dt`(일시)를 지킨다.
