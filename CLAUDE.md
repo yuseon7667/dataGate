@@ -50,7 +50,7 @@ com.datagate
 
 ## 코드 규칙
 
-- **표준용어**: 컬럼명 접미사 `_cd`(코드), `_nm`(이름), `_dt`(일시)를 지킨다.
+- **표준용어**: 고객 데이터셋의 표준 컬럼명(DatasetColumn `std_name`)에 접미사 `_cd`(코드), `_nm`(이름), `_dt`(일시)를 적용한다. DataGate 자체 테이블은 Notion ERD의 컬럼명(`name`, `status`, `created_at` 등)을 따른다.
 - **상태 전이**: Dataset(DRAFT → PUBLISHED → DEPRECATED), ApiApplication(REQUESTED → APPROVED/REJECTED)은 도메인 메서드로만 바꾼다. setter로 상태를 바꾸지 않는다. 허용 안 된 전이는 예외.
 - **테넌트 격리**: 테넌트 소유 엔티티는 항상 Hibernate Filter를 거친다. 필터를 우회하는 쿼리를 새로 만들 때는 이유를 주석과 PR에 적는다.
 - **동시성**: 승인처럼 경쟁이 생기는 엔티티는 `@Version` 낙관적 락. 작업 큐는 `SELECT ... FOR UPDATE SKIP LOCKED`.
