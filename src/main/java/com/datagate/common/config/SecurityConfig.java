@@ -3,6 +3,7 @@ package com.datagate.common.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -14,6 +15,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * Open API용 API 키 인증 필터는 FR-07/08 작업 때 추가한다.
  */
 @Configuration
+@EnableMethodSecurity // 컨트롤러 메서드의 @PreAuthorize("hasRole('OWNER')") 등을 켠다 (FR-02)
 public class SecurityConfig {
 
     @Bean
