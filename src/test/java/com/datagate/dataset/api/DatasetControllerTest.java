@@ -1,0 +1,186 @@
+package com.datagate.dataset.api;
+
+import com.datagate.TestcontainersConfiguration;
+import com.datagate.common.error.ForbiddenException;
+import com.datagate.dataset.domain.Dataset;
+import com.datagate.dataset.domain.DatasetStatus;
+import com.datagate.dataset.infra.DatasetRepository;
+import com.datagate.member.domain.MemberRole;
+import com.datagate.tenant.infra.TenantRepository;
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.EnumMap;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 데이터셋 생성 API (FR-04). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
+ * 각 테스트는 @Transactional로 끝나면 롤백된다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(TestcontainersConfiguration.class)
+@Transactional
+class DatasetControllerTest {
+
+    private static final String PASSWORD = "password1234";
+    private static final String TENANT_CODE = "acme";
+
+    @Autowired
+    MockMvc mockMvc;
+
+    @Autowired
+    TenantRepository tenantRepository;
+
+    @Autowired
+    DatasetRepository datasetRepository;
+
+    /** acme 테넌트의 역할별 토큰 */
+    private final Map<MemberRole, String> tokens = new EnumMap<>(MemberRole.class);
+
+    @BeforeEach
+    void setUp() throws Exception {
+        signup(TENANT_CODE, "owner@acme.io");
+        String owner = login(TENANT_CODE, "owner@acme.io");
+        tokens.put(MemberRole.OWNER, owner);
+        addMember(owner, "admin@acme.io", MemberRole.ADMIN);
+        addMember(owner, "viewer@acme.io", MemberRole.VIEWER);
+        tokens.put(MemberRole.ADMIN, login(TENANT_CODE, "admin@acme.io"));
+        tokens.put(MemberRole.VIEWER, login(TENANT_CODE, "viewer@acme.io"));
+    }
+
+    @ParameterizedTest(name = "{0}은 데이터셋을 만들 수 있다")
+    @EnumSource(value = MemberRole.class, names = {"OWNER", "ADMIN"})
+    @DisplayName("OWNER와 ADMIN은 DRAFT 데이터셋을 만들고, 요청자 테넌트에 소속된다")
+    void ownerAndAdminCanCreate(MemberRole role) throws Exception {
+        String response = createDataset(tokens.get(role), "  따릉이 대여소 ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.datasetId").isNumber())
+                .andExpect(jsonPath("$.name").value("따릉이 대여소"))
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.datasetVersion").value(1))
+                .andReturn().getResponse().getContentAsString();
+
+        Long datasetId = ((Number) JsonPath.read(response, "$.datasetId")).longValue();
+        Dataset saved = datasetRepository.findById(datasetId).orElseThrow();
+        Long acmeId = tenantRepository.findByCode(TENANT_CODE).orElseThrow().getId();
+        assertThat(saved.getTenant().getId()).isEqualTo(acmeId);
+        assertThat(saved.getStatus()).isEqualTo(DatasetStatus.DRAFT);
+        assertThat(saved.getColumns()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("VIEWER가 데이터셋을 만들면 403이고 저장되지 않는다")
+    void viewerForbidden() throws Exception {
+        createDataset(tokens.get(MemberRole.VIEWER), "보기 전용")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value(ForbiddenException.MESSAGE));
+
+        assertThat(datasetRepository.count()).isZero();
+    }
+
+    @Test
+    @DisplayName("토큰이 없거나 위조되면 401")
+    void unauthorized() throws Exception {
+        mockMvc.perform(post("/api/datasets").contentType(MediaType.APPLICATION_JSON).content(body("x")))
+                .andExpect(status().isUnauthorized());
+        createDataset("not.a.jwt", "x").andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("같은 테넌트에 대소문자만 다른 이름이 있으면 409")
+    void duplicateNameIgnoringCase() throws Exception {
+        createDataset(tokens.get(MemberRole.OWNER), "Sales").andExpect(status().isCreated());
+
+        createDataset(tokens.get(MemberRole.ADMIN), " sales ")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DUPLICATE"));
+    }
+
+    @Test
+    @DisplayName("다른 테넌트에 같은 이름이 있어도 만들 수 있다")
+    void sameNameInOtherTenant() throws Exception {
+        createDataset(tokens.get(MemberRole.OWNER), "Sales").andExpect(status().isCreated());
+        signup("globex", "owner@globex.io");
+
+        createDataset(login("globex", "owner@globex.io"), "Sales").andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("이름 200자는 허용하고, 201자·빈 값·공백만 있는 값·name 누락은 400")
+    void nameValidation() throws Exception {
+        String owner = tokens.get(MemberRole.OWNER);
+        createDataset(owner, "a".repeat(200)).andExpect(status().isCreated());
+
+        createDataset(owner, "b".repeat(201))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        createDataset(owner, "").andExpect(status().isBadRequest());
+        createDataset(owner, "   ").andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/datasets").header("Authorization", "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---------- helpers ----------
+
+    private void signup(String tenantCode, String email) throws Exception {
+        String body = """
+                {"tenantName":"테스트 테넌트","tenantCode":"%s","email":"%s","password":"%s"}
+                """.formatted(tenantCode, email, PASSWORD);
+        mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
+    private String login(String tenantCode, String email) throws Exception {
+        String body = """
+                {"tenantCode":"%s","email":"%s","password":"%s"}
+                """.formatted(tenantCode, email, PASSWORD);
+        String response = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return JsonPath.read(response, "$.accessToken");
+    }
+
+    private void addMember(String token, String email, MemberRole role) throws Exception {
+        String body = """
+                {"email":"%s","password":"%s","role":"%s"}
+                """.formatted(email, PASSWORD, role.name());
+        mockMvc.perform(post("/api/members").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
+    private ResultActions createDataset(String token, String name) throws Exception {
+        return mockMvc.perform(post("/api/datasets")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body(name)));
+    }
+
+    private static String body(String name) {
+        return """
+                {"name":"%s"}
+                """.formatted(name);
+    }
+}
