@@ -4,6 +4,10 @@
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
+## 목표
+
+모든 기능이 공통으로 쓰는 기반을 만든다: 도메인 패키지 구조, 프로필별 설정(local/prod/test), Flyway로만 관리하는 스키마, Testcontainers 통합 테스트, PR마다 도는 CI. 비밀값 없이도 누구나 클론해서 테스트를 돌릴 수 있어야 한다.
+
 ## 완료된 것
 
 - Spring Boot 4.2 / Java 21 / Gradle 프로젝트 초기 세팅
@@ -46,14 +50,9 @@
 | 12/9 | CI는 DB 비밀값 없이 Testcontainers로 돌린다. 테스트 JWT 키는 테스트 yml에 고정값 | GitHub Secrets 없이도 PR마다 테스트가 돈다 |
 | - | PR은 CI가 초록색이 된 뒤 Squash and merge | #14가 CI 전에 머지된 일이 있었다 |
 
-## 알아 둘 것
+## 관련 파일 / 테이블
 
-- Windows에서 커밋하면 `gradlew` 실행 권한이 빠질 수 있다. `git update-index --chmod=+x gradlew`로 고쳤다 (CI `Permission denied`)
-- 통합 테스트는 Docker Desktop이 켜져 있어야 한다. 꺼져 있으면 `DockerClientProviderStrategy` 예외로 전부 실패한다
-- `default_batch_fetch_size: 100`이 전역으로 켜져 있어서, 12/14 N+1 재현 때는 잠깐 꺼야 전후 비교가 된다
-
-## 관련 파일
-
+- 테이블: `flyway_schema_history` (Flyway가 관리. 직접 수정하지 않는다)
 - `build.gradle`, `docker-compose.yml`, `.env.example`, `.github/workflows/ci.yml`
 - `src/main/resources/application.yml`, `application-local.yml`, `application-prod.yml`
 - `src/test/resources/application-test.yml`
@@ -63,3 +62,13 @@
 - `src/test/java/com/datagate/TestcontainersConfiguration.java`
 - `src/test/java/com/datagate/DataGateApplicationTests.java` (4개)
 - `docs/ai-log.md`
+
+## 주의사항
+
+- Windows에서 커밋하면 `gradlew` 실행 권한이 빠질 수 있다. `git update-index --chmod=+x gradlew`로 고쳤다 (CI `Permission denied`)
+- 통합 테스트는 Docker Desktop이 켜져 있어야 한다. 꺼져 있으면 `DockerClientProviderStrategy` 예외로 전부 실패한다
+- `default_batch_fetch_size: 100`이 전역으로 켜져 있어서, 12/14 N+1 재현 때는 잠깐 꺼야 전후 비교가 된다
+- `ddl-auto: validate`라서 엔티티만 바꾸고 마이그레이션을 빠뜨리면 앱과 모든 통합 테스트가 시작 단계에서 실패한다. 이미 적용된 V 파일은 고치지 말고 새 버전을 추가한다
+- `com.datagate.study` 코드를 main에 섞으면 `study_member` 테이블이 없어 validate가 실패한다
+- `application-test.yml`의 JWT 키는 테스트 전용 고정값이다. local·prod에 복사하지 않는다
+- `common/` 아래(에러 응답, 보안 설정, `BaseTimeEntity`)는 모든 기능이 쓴다. 바꾸면 전체 테스트를 돌려 다른 기능 영향을 확인한다

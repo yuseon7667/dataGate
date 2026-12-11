@@ -5,6 +5,10 @@
 - 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 데이터셋 생성·CSV 업로드 — **열려 있음** (완료 기준인 10만 행 적재 전)
 - 일정: 1주차 12/11 완료, 12/12 · 12/13 남음
 
+## 목표
+
+테넌트가 데이터셋을 만들고 CSV를 올리면 헤더와 타입을 자동으로 추출해 컬럼 메타데이터(`dataset_column`)와 데이터 행(`data_row`)으로 적재한다. FR-04 완료 기준은 **10만 행 적재 성공**이다(Notion ③ 총 요구사항). 상태 전이(FR-05), 목록 조회와 N+1(NFR-02)이 이 위에 올라간다.
+
 ## 완료된 것
 
 ### 스키마 (V3, Notion ERD 3-3·3-4)
@@ -64,11 +68,23 @@
 | 12/11 | std_name은 지금 형식(snake_case)만 검증, 접미사는 12/12 | 접미사는 헤더 변환 로직의 일부 |
 | 12/11 | Dataset ↔ DatasetColumn 양방향 + cascade·orphanRemoval | 컬럼은 데이터셋과 생명주기가 같고, 12/14 N+1 재현에 컬렉션이 필요 |
 
-## 관련 파일
+## 관련 파일 / 테이블
 
+- 테이블: `dataset`, `dataset_column` (V3). `data_row`는 CSV 적재 때 V4로 추가 예정
 - `src/main/resources/db/migration/V3__create_dataset_and_column.sql`
 - `src/main/java/com/datagate/dataset/domain/` (`Dataset`, `DatasetColumn`, `DatasetStatus`, `ColumnDataType`)
 - `src/main/java/com/datagate/dataset/infra/DatasetRepository.java` (`existsByTenantIdAndName`)
 - `src/main/java/com/datagate/dataset/application/DatasetService.java`
 - `src/main/java/com/datagate/dataset/api/DatasetController.java`, `dataset/api/dto/DatasetCreateRequest.java`, `DatasetCreateResponse.java`
 - 테스트: `dataset/domain/DatasetTest`, `DatasetColumnTest`, `dataset/infra/DatasetRepositoryTest`, `dataset/api/DatasetControllerTest`
+
+## 주의사항
+
+- 테넌트 필터(FR-03, 12/17)가 아직 없다. Dataset을 조회하는 API를 그 전에 만들면 tenantId 조건을 직접 걸고, 이유를 주석과 PR에 쓴다
+- `datasetVersion`(업무 버전)과 `lockVersion`(JPA 낙관적 락)을 섞지 않는다. 데이터 교체 시 올리는 것은 `datasetVersion`이다
+- 상태(`status`)는 setter로 바꾸지 않는다. FR-05에서 전이 도메인 메서드로만 바꾼다
+- 컬럼은 `Dataset.addColumn`으로만 만든다. `getColumns()`는 수정 불가 목록이다
+- `clearColumns()` 뒤에 같은 이름의 컬럼을 다시 추가하면, Hibernate가 flush할 때 INSERT를 DELETE보다 먼저 실행해서 `(dataset_id, source_name)` UNIQUE에 걸린다. 사이에 `flush()`가 필요하다 (재업로드 구현 시)
+- 이름 길이 검증은 `Dataset.normalizeName`에만 둔다. DTO에 `@Size`를 추가하지 않는다 (결정사항 참고)
+- 이름 중복은 DB collation(`utf8mb4_unicode_ci`)이 대소문자를 무시해서 판단한다. 앱에서 따로 소문자로 바꿔 비교하지 않는다
+- `default_batch_fetch_size: 100` 때문에 N+1이 그대로는 안 보인다 (12/14 재현 시 주의)

@@ -5,6 +5,10 @@
 - 이슈: [#2](https://github.com/yuseon7667/dataGate/issues/2) [FR-02] 테넌트와 역할 — **완료로 닫음**
 - 일정: 1주차 12/10
 
+## 목표
+
+테넌트 안에서 OWNER / ADMIN / VIEWER 역할에 따라 회원을 추가할 수 있는 사람과 줄 수 있는 역할을 제한한다. 아무도 자기보다 높거나 같은 권한(OWNER)을 만들 수 없게 해서 권한 상승을 막는다.
+
 ## 완료된 것
 
 ### 역할 규칙 (`MemberRole`)
@@ -55,8 +59,9 @@ OWNER는 가입할 때만 생긴다(테넌트당 1명). null은 거부.
 | 12/10 | 403 응답도 공통 `{code, message}` 형식으로 맞춘다 | 처리하지 않으면 Security가 본문 없는 403을 준다 |
 | 12/10 | `@Valid`가 `@PreAuthorize`보다 먼저 실행되는 것은 그대로 둔다 | VIEWER가 잘못된 본문을 보내면 400을 받지만 권한 정보가 새지 않는다 |
 
-## 관련 파일
+## 관련 파일 / 테이블
 
+- 테이블: `member` (`role` 컬럼, V1)
 - `src/main/java/com/datagate/member/domain/MemberRole.java`
 - `src/main/java/com/datagate/member/application/MemberService.java`
 - `src/main/java/com/datagate/member/api/MemberController.java`, `member/api/dto/MemberCreateRequest.java`, `MemberCreateResponse.java`
@@ -64,3 +69,11 @@ OWNER는 가입할 때만 생긴다(테넌트당 1명). null은 거부.
 - `src/main/java/com/datagate/common/error/ForbiddenException.java`, `GlobalExceptionHandler.java`
 - `src/main/java/com/datagate/common/config/SecurityConfig.java` (`@EnableMethodSecurity`)
 - 테스트: `member/domain/MemberRoleTest`, `member/api/MemberControllerTest`
+
+## 주의사항
+
+- 권한 검사가 `@PreAuthorize`와 `MemberRole.canGrant` 2단계다. 한쪽만 지워져도 지금 테스트는 통과하므로, 고칠 때 두 단계가 모두 남아 있는지 직접 확인한다
+- OWNER는 가입으로만 생긴다. OWNER를 부여하거나 바꾸는 경로를 새로 만들지 않는다
+- `@Valid`가 `@PreAuthorize`보다 먼저 실행된다. 403을 확인하는 테스트는 본문을 올바르게 보내야 400이 아니라 403이 나온다
+- 새 관리 API에 `@PreAuthorize`를 쓰면 403 응답이 공통 `{code, message}` 형식으로 나오는지 테스트로 확인한다 (`GlobalExceptionHandler`의 `AccessDeniedException` 처리)
+- 데이터셋 생성 API(FR-04)도 같은 방식(OWNER·ADMIN, VIEWER 403)을 재사용한다. 역할 규칙을 바꾸면 `dataset` 테스트도 영향을 받는다
