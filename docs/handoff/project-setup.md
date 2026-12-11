@@ -1,0 +1,65 @@
+# 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
+
+- 기준일: 2026-12-11 (main `23e0e5a`)
+- 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
+- 일정: 준비 주간(11/30~12/6), 1주차 12/7
+
+## 완료된 것
+
+- Spring Boot 4.2 / Java 21 / Gradle 프로젝트 초기 세팅
+  - 의존성: webmvc, security, oauth2-resource-server, validation, actuator, data-jpa, flyway(+mysql), QueryDSL 7.8(OpenFeign 포크), data-redis, springdoc 3.2.1, p6spy starter 2.1.0, Testcontainers(MySQL), JaCoCo
+- 도메인 패키지 구조: `tenant / member / auth / dataset / application / apikey / openapi / export / common`
+  - 각 도메인은 `domain / application / api / infra`로 나눈다
+- 프로필 분리
+  - `application.yml`: 공통. `spring.profiles.default: local`, `open-in-view: false`, `ddl-auto: validate`, `default_batch_fetch_size: 100`
+  - `application-local.yml`: docker compose의 MySQL·Redis, 접속 정보와 `JWT_SECRET`은 환경변수(.env), p6spy 로그 켬
+  - `application-prod.yml`: 모든 접속 정보를 환경변수로만 받음. 실제 값 없음
+  - `src/test/resources/application-test.yml`: DB·Redis는 Testcontainers가 주입, 테스트 전용 고정 JWT 키
+- `./gradlew bootRun` 때 `build.gradle`이 `.env` 값을 환경변수로 넣는다 (이미 있는 OS 환경변수가 우선). `.env.example`에는 변수 이름만 둔다 (`.env`는 Git 제외)
+- Flyway: `db/migration` (현재 V1~V3)
+- 공통 엔티티: `BaseTimeEntity`(created_at·updated_at), `JpaAuditingConfig`
+- 공통 에러 응답: `{code, message}` 형식 (`common/error/`)
+  - 400 `INVALID_INPUT`, 401 `AUTHENTICATION_FAILED`, 403 `FORBIDDEN`, 409 `DUPLICATE`
+- 테스트 기반: `TestcontainersConfiguration`(MySQL 8.4, Redis 7, `@ServiceConnection`)
+  - 통합 테스트는 `@SpringBootTest` + `@Transactional` 롤백
+- CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
+- 현재 테스트: 137개 전부 통과, JaCoCo 라인 커버리지 320/332 (약 96%)
+
+## 남은 것
+
+- [ ] 12/16 일정의 "통합 테스트 기본 클래스": Testcontainers 세팅은 이미 끝났다. 테스트마다 반복되는 `@SpringBootTest @ActiveProfiles("test") @Import(...) @Transactional`을 묶을지 그때 정한다
+- [ ] 12/13 README 갱신 (구성도, 실행법)
+- [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
+  - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
+- [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
+- [ ] GitHub에 머지된 원격 브랜치 5개가 남아 있다: `chore/project-structure`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-04-dataset`. 정리 여부는 미정
+
+## 결정사항
+
+| 날짜 | 결정 | 이유 |
+| --- | --- | --- |
+| 12/7 | 기본 프로필은 `local`, 운영은 `SPRING_PROFILES_ACTIVE=prod`로 명시 | 프로필을 깜빡해도 운영 DB에 붙지 않게 |
+| 12/7 | 스키마는 Flyway만 관리, Hibernate는 `validate` | 엔티티와 스키마 불일치를 시작 시점에 잡는다 |
+| 12/7 | JPA 학습 코드(`com.datagate.study`)는 `study/jpa` 로컬 브랜치와 stash에 두고 main에 넣지 않는다 | `study_member` 테이블이 없어 validate가 실패했다 |
+| 12/7 | FR이 아닌 설정·잡무 커밋은 요구사항 ID 없이 `chore:` | 사용자 결정 |
+| 12/8 | 통합 테스트는 `@DataJpaTest` 대신 `@SpringBootTest` + `@Transactional` | 새 의존성을 추가하지 않으려고 |
+| 12/9 | CI는 DB 비밀값 없이 Testcontainers로 돌린다. 테스트 JWT 키는 테스트 yml에 고정값 | GitHub Secrets 없이도 PR마다 테스트가 돈다 |
+| - | PR은 CI가 초록색이 된 뒤 Squash and merge | #14가 CI 전에 머지된 일이 있었다 |
+
+## 알아 둘 것
+
+- Windows에서 커밋하면 `gradlew` 실행 권한이 빠질 수 있다. `git update-index --chmod=+x gradlew`로 고쳤다 (CI `Permission denied`)
+- 통합 테스트는 Docker Desktop이 켜져 있어야 한다. 꺼져 있으면 `DockerClientProviderStrategy` 예외로 전부 실패한다
+- `default_batch_fetch_size: 100`이 전역으로 켜져 있어서, 12/14 N+1 재현 때는 잠깐 꺼야 전후 비교가 된다
+
+## 관련 파일
+
+- `build.gradle`, `docker-compose.yml`, `.env.example`, `.github/workflows/ci.yml`
+- `src/main/resources/application.yml`, `application-local.yml`, `application-prod.yml`
+- `src/test/resources/application-test.yml`
+- `src/main/java/com/datagate/common/common/BaseTimeEntity.java`
+- `src/main/java/com/datagate/common/config/JpaAuditingConfig.java`
+- `src/main/java/com/datagate/common/error/` (`BusinessException`, `ErrorResponse`, `GlobalExceptionHandler` 등)
+- `src/test/java/com/datagate/TestcontainersConfiguration.java`
+- `src/test/java/com/datagate/DataGateApplicationTests.java` (4개)
+- `docs/ai-log.md`

@@ -1,0 +1,78 @@
+# 인증: 회원가입·로그인 (FR-01)
+
+- 기준일: 2026-12-11 (main `23e0e5a`)
+- 관련 PR: [#14](https://github.com/yuseon7667/dataGate/pull/14) V1 스키마(tenant·member), [#15](https://github.com/yuseon7667/dataGate/pull/15) 회원가입·로그인 API
+- 이슈: [#1](https://github.com/yuseon7667/dataGate/issues/1) [FR-01] 회원가입·로그인 — **완료로 닫음**
+- 일정: 1주차 12/8 ~ 12/10
+
+## 완료된 것
+
+### 스키마 (V1, V2)
+- `tenant`: id, name(100), **code(30, UNIQUE `uk_tenant_code`)**, plan, status(기본 ACTIVE), created_at, updated_at
+- `member`: id, tenant_id(FK), email(255), password_hash, role, status(기본 ACTIVE), created_at, updated_at, UNIQUE `(tenant_id, email)`
+- enum은 `@Enumerated(STRING)`, DB 컬럼은 VARCHAR
+
+### 도메인
+- `Tenant`: code는 strip + 소문자로 정규화, 형식 `^[a-z0-9](?:[a-z0-9-]{1,28})[a-z0-9]$` (3~30자)
+- `Member`: email은 strip + 소문자로 정규화. Tenant와 단방향 `@ManyToOne(LAZY)`
+- `TenantPlan`, `TenantStatus`(ACTIVE/SUSPENDED/WITHDRAWN), `MemberStatus`(ACTIVE/INACTIVE)
+
+### API
+| 메서드 | 경로 | 인증 | 응답 |
+| --- | --- | --- | --- |
+| POST | `/api/auth/signup` | 없음 | 201 `{tenantId, tenantCode, memberId}`. 테넌트를 FREE 요금제로 만들고 가입자는 OWNER |
+| POST | `/api/auth/login` | 없음 | 200 `{accessToken, tokenType: "Bearer", expiresIn}` |
+| GET | `/api/auth/me` | Bearer | 200 `{memberId, tenantId, role}` |
+
+- 가입 검증: tenantName 100자 이하, email 형식·255자 이하, password 8~64자
+- 로그인 요청: tenantCode + email + password (email이 테넌트 안에서만 유일하므로 code로 테넌트를 먼저 찾는다)
+
+### JWT
+- 스타터: `spring-boot-starter-security-oauth2-resource-server` (Boot 4 이름)
+- HS256. `NimbusJwtEncoder` / `NimbusJwtDecoder.withSecretKey`
+- claim: `sub`(memberId), `tenantId`, `role`. 유효 시간 1시간 (`jwt.access-token-validity`)
+- 만료 여유 시간 0초 (`JwtTimestampValidator(Duration.ZERO)` + 주입한 `Clock`)
+- `JwtAuthenticationConverter`가 role claim을 `ROLE_` 접두사 권한으로 바꾼다
+- 서명 키(`JWT_SECRET`)는 32바이트 이상이어야 하고 `.env`/GitHub Secrets로만 넣는다
+
+### 보안
+- 비밀번호 BCrypt
+- 로그인 실패는 이유(테넌트 없음·비활성, 회원 없음·비활성, 비밀번호 틀림)와 상관없이 같은 401 메시지
+- 회원이 없을 때도 가짜 해시로 비교해 응답 시간 차이를 줄인다
+- `SignupRequest`, `LoginRequest`의 `toString()`은 비밀번호를 가린다
+- 열린 경로: health, Swagger, POST signup/login, `/error`. 나머지는 인증 필요 (없거나 위조된 토큰은 401)
+
+### 테스트
+- `AuthControllerTest` 15개, `JwtTokenProviderTest` 5개, `TenantTest` 20개, `MemberTest` 10개, `MemberRepositoryTest` 8개
+- 테스트 로그에 비밀번호·서명 키 노출 0건 확인
+
+## 남은 것
+
+- [ ] (알려진 한계) 회원이나 테넌트가 비활성화돼도 이미 발급된 토큰은 만료(1시간) 전까지 유효하다. 상태 변경 API가 생기면 다시 검토
+- [ ] 리프레시 토큰, 로그아웃(토큰 폐기), 비밀번호 변경은 1개월 차 범위에서 계획하지 않았다
+- [ ] `.env`의 `JWT_SECRET`은 사용자가 직접 넣는다 (Claude는 값을 만들거나 보지 않는다)
+- [ ] 4주차 배포 때 GitHub Secrets / EC2 환경변수에 `JWT_SECRET` 등록
+
+## 결정사항
+
+| 날짜 | 결정 | 이유 |
+| --- | --- | --- |
+| 12/8 | 테이블·컬럼은 Notion ERD 3-1, 3-2를 따른다 | ERD가 기준 |
+| 12/9 | tenant에 `code` 컬럼 추가(V2) | email이 테넌트 안에서만 유일해서 로그인 때 테넌트를 특정해야 한다 |
+| 12/9 | email·code는 소문자로 정규화해서 저장 | DB collation(`utf8mb4_unicode_ci`)이 대소문자를 무시하므로 앱도 같은 기준 |
+| 12/9 | 가입하면 FREE 요금제 + OWNER | 테넌트당 OWNER 1명은 가입으로만 생긴다 |
+| 12/9 | 로그인 실패는 같은 401, 가짜 해시 비교 | 가입 여부 추측 방지 |
+| 12/9 | JWT 만료 여유 시간 0초, Clock 주입 | 만료 경계값을 테스트로 정확히 확인하려고 |
+
+## 관련 파일
+
+- `src/main/resources/db/migration/V1__create_tenant_and_member.sql`, `V2__add_tenant_code.sql`
+- `src/main/java/com/datagate/tenant/domain/` (`Tenant`, `TenantPlan`, `TenantStatus`)
+- `src/main/java/com/datagate/tenant/infra/TenantRepository.java`
+- `src/main/java/com/datagate/member/domain/` (`Member`, `MemberStatus`)
+- `src/main/java/com/datagate/member/infra/MemberRepository.java`
+- `src/main/java/com/datagate/auth/api/AuthController.java`, `auth/api/dto/` (5개)
+- `src/main/java/com/datagate/auth/application/AuthService.java`, `JwtTokenProvider.java`
+- `src/main/java/com/datagate/common/config/JwtConfig.java`, `JwtProperties.java`, `SecurityConfig.java`
+- `src/main/java/com/datagate/common/error/AuthenticationFailedException.java`, `DuplicateException.java`
+- 테스트: `auth/api/AuthControllerTest`, `auth/application/JwtTokenProviderTest`, `tenant/domain/TenantTest`, `member/domain/MemberTest`, `member/infra/MemberRepositoryTest`
