@@ -1,6 +1,6 @@
-# 데이터셋 (FR-04·FR-05·NFR-02 완료. 단건 조회 남음)
+# 데이터셋 (FR-04·FR-05·NFR-02 완료, 단건 조회(FR-03) 구현 — PR 전)
 
-- 기준일: 2026-12-17 (main `f852718`, NFR-02 PR #25 머지 반영)
+- 기준일: 2026-12-17 (main `0e62d21`에서 `feat/fr-03-dataset-detail` 브랜치, 커밋 전)
 - 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이, [#25](https://github.com/yuseon7667/dataGate/pull/25) 목록·N+1 — 모두 머지됨
 - 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04], [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 닫힘. NFR-02는 GitHub 이슈 없이 진행 (PR #25)
 - 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)도 12/17에 했다. 목록·N+1(12/14~15)은 FR-03 테넌트 필터 뒤로 미뤄 12/17에 구현했다 (아래 결정사항)
@@ -45,8 +45,10 @@
 | POST | `/api/datasets/{id}/publish` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
 | POST | `/api/datasets/{id}/deprecate` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
 | GET | `/api/datasets?page=0&size=20` | OWNER, ADMIN, VIEWER | 200 `{content[{datasetId, name, status, datasetVersion, rowCount, createdAt, updatedAt, columns[{ordinalPosition, stdName, dataType}]}], page, size, totalElements, totalPages, hasNext}` |
+| GET | `/api/datasets/{id}` | OWNER, ADMIN, VIEWER | 200 `{datasetId, name, status, datasetVersion, rowCount, createdAt, updatedAt, columns[{ordinalPosition, sourceName, stdName, dataType}]}` |
 
 - 목록 (NFR-02): 정렬은 `id DESC`(최근 생성 순) 고정, `sort` 파라미터 없음. page 0 이상, size 1~100(`DatasetService.MAX_PAGE_SIZE`), 범위 밖 400(`INVALID_INPUT`). 401. 테넌트는 필터로만 거른다(쿼리에 tenantId 조건 없음)
+- 단건 조회 (FR-03): `DatasetService.get` → `getOwned`(필터 기반). 다른 테넌트·없는 ID는 같은 404(`NOT_FOUND`, 본문 동일), 401. 목록과 달리 컬럼에 원본 헤더 `sourceName`을 준다. 쿼리 2개(데이터셋 + 컬럼). id에 숫자가 아닌 값은 Spring 기본 400(본문이 `ErrorResponse` 형식 아님, common 수정이 필요해 범위 밖)
 
 - 생성: 요청 `{name}`. 테넌트는 토큰의 `tenantId`에서만. VIEWER 403, 토큰 없음·위조 401, 같은 테넌트 이름 중복(대소문자 무시) 409, 빈 이름·201자 이상 400
 - 공개·폐기: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404, 허용 안 된 전이·0행 공개 409(`INVALID_STATE`), 동시 수정 409(`CONFLICT`, @Version)
@@ -94,7 +96,12 @@
   - `DatasetControllerTest` +9: 역할 3개 200·응답 구조, page/size 지정, 401, 400 3개, size 100 허용
   - 테스트 지원: `dataset/support/DatasetListFixture`(커밋·정리), `QueryCounter`(Statistics를 측정 중에만 켬)
   - 결함 주입: `Dataset`의 `@Filter` 삭제 → 11개 실패(쿼리 수 8, 격리 2, fetch join 1). 전역 배치 크기 삭제 → 4개 실패(10·50·100개, count 생략. 1개짜리는 2+1=3이라 구분 못 함)
-- 전체 `./gradlew test` 300개 통과, JaCoCo 라인 96.9% (663/684)
+- 단건 조회 (FR-03, 12/17)
+  - `application/DatasetDetailServiceTest` 6: 쿼리 2 고정(컬럼 0·1·30개), 컬럼 순서·sourceName, 다른 테넌트·없는 ID 404, TenantContext 없음
+  - `DatasetControllerTest` +5: 역할 3개 200·응답 구조, 컬럼 없는 DRAFT, 401·다른 테넌트 404·없는 ID 404
+  - `DatasetListIsolationTest` +1: A가 B의 ID로 조회하면 404이고 없는 ID와 본문이 같음, B는 200 (대조군)
+  - 결함 주입: `get`이 `getOwned` 대신 `findById`를 쓰면 4개 실패 (서비스 2, 격리 1, 컨트롤러 1)
+- 전체 `./gradlew test` 312개 통과, JaCoCo 라인 97.0% (672/693)
 
 ## 남은 것
 
@@ -102,7 +109,8 @@
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
 - [x] 데이터셋 목록 API + N+1 재현·해결 (NFR-02) — 12/17 PR #25 머지 (`f852718`)
   - [ ] (선택) local 프로필 + p6spy 로그로 실제 요청의 전후 SQL을 한 번 보고 README에 붙이기 (계획에 있었지만 아직 안 함)
-- [ ] **단건 조회 API `GET /api/datasets/{id}` (다음 작업)**: 별도 PR. `DatasetService.getOwned` 재사용, 컬럼 포함 응답, 다른 테넌트·없는 ID 404
+- [x] 단건 조회 API `GET /api/datasets/{id}` (FR-03) — 12/17 구현·테스트 통과
+  - [ ] 커밋·PR (`FR-03 데이터셋 단건 조회 API`)
 - [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
 - [x] ~~테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토~~ → 12/17 `findVisibleById`(JPQL, 필터 기반)로 교체. 자세한 내용은 `tenant-isolation.md`
 
@@ -143,6 +151,7 @@
 | 12/17 | 쿼리 수는 Hibernate Statistics(런타임에 켬)로 센다. 새 라이브러리 없음 | 설정·의존성 변경 없이 테스트에서 숫자를 assert할 수 있다. 전역 카운터라 병렬 테스트를 켜면 다시 검토 |
 | 12/17 | N+1 재현은 `default_batch_fetch_size=1` 별도 컨텍스트 테스트로 상설화 | 설정 파일을 잠깐 바꿨다 되돌리는 대신 "전" 수치를 코드에 남긴다 |
 | 12/17 | 단건 조회는 별도 PR | NFR-02 PR은 N+1 전후 수치 하나에 집중 |
+| 12/17 | 단건 조회는 VIEWER 포함, 컬럼에 `sourceName`(원본 헤더)도 준다. 커밋 ID는 FR-03 | 상세 화면에는 원본 헤더 → 표준명 대응이 필요하고, 목록은 가볍게 둔다. FR-03 완료 기준("다른 테넌트 데이터 조회 시 404")을 그대로 보여 주는 API |
 
 ## 관련 파일 / 테이블
 
@@ -155,6 +164,7 @@
 - 다른 기능 파일을 승인받고 수정함 (12/17): `build.gradle`(commons-csv, perfTest), `application.yml`(multipart 50MB, rewrite, `datagate.upload.batch-size`), `common/error/GlobalExceptionHandler`(413, 409, multipart 400), `common/error/InvalidStateException`(새 파일, FR-05)
 - `api/dto/DatasetStatusResponse` (FR-05), 테스트 `dataset/domain/DatasetStatusTest`
 - NFR-02: `application/DatasetSummary`, `api/dto/DatasetListResponse`, `DatasetRepository.findVisible`, `DatasetService.list`, `DatasetController.list`. 다른 기능 파일: `application.yml`(`fail_on_pagination_over_collection_fetch`, 승인받음). 테스트 `dataset/support/*`, `DatasetListQueryCountTest`, `DatasetListNPlusOneTest`, `DatasetListFetchStrategyTest`, `DatasetListIsolationTest`
+- FR-03 단건 조회: `DatasetService.get`, `DatasetController.get`, `api/dto/DatasetDetailResponse`, `DatasetSummary.Column.sourceName` 추가. 테스트 `DatasetDetailServiceTest`, `DatasetControllerTest`, `DatasetListIsolationTest`
 - 테스트: `dataset/domain/*Test`, `dataset/infra/DatasetRepositoryTest`, `DataRowJdbcRepositoryTest`, `dataset/application/DatasetUploadServiceTest`, `dataset/api/DatasetControllerTest`, `DatasetUploadSizeLimitTest`, `dataset/perf/*`
 
 ## 주의사항

@@ -399,6 +399,62 @@ class DatasetControllerTest {
                 .andExpect(jsonPath("$.size").value(100));
     }
 
+    // ---------- 단건 조회 (FR-03) ----------
+
+    @ParameterizedTest(name = "{0}은 단건 조회를 할 수 있다")
+    @EnumSource(value = MemberRole.class, names = {"OWNER", "ADMIN", "VIEWER"})
+    @DisplayName("단건 조회: 모든 역할 200. 컬럼에 원본 헤더(sourceName)와 표준명(stdName)을 ordinal 순서로 준다")
+    void getDetail(MemberRole role) throws Exception {
+        Long datasetId = createdDatasetId("대여소");
+        upload(tokens.get(MemberRole.OWNER), datasetId, csvFile("대여소명,설치일\n강남,2024-01-02\n"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/datasets/{id}", datasetId).header("Authorization", "Bearer " + tokens.get(role)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.datasetId").value(datasetId))
+                .andExpect(jsonPath("$.name").value("대여소"))
+                .andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.datasetVersion").value(1))
+                .andExpect(jsonPath("$.rowCount").value(1))
+                .andExpect(jsonPath("$.createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.columns.length()").value(2))
+                .andExpect(jsonPath("$.columns[0].ordinalPosition").value(1))
+                .andExpect(jsonPath("$.columns[0].sourceName").value("대여소명"))
+                .andExpect(jsonPath("$.columns[1].sourceName").value("설치일"))
+                .andExpect(jsonPath("$.columns[1].stdName").value(containsString("_dt")))
+                .andExpect(jsonPath("$.columns[1].dataType").value("DATE"))
+                .andExpect(jsonPath("$.tenant").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("단건 조회: 컬럼이 없는 DRAFT 데이터셋은 빈 컬럼 목록")
+    void getDetailWithoutColumns() throws Exception {
+        Long datasetId = createdDatasetId("빈 데이터셋");
+
+        mockMvc.perform(get("/api/datasets/{id}", datasetId)
+                        .header("Authorization", "Bearer " + tokens.get(MemberRole.VIEWER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rowCount").value(0))
+                .andExpect(jsonPath("$.columns.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("단건 조회: 토큰이 없으면 401, 다른 테넌트·없는 ID는 404")
+    void getDetailErrors() throws Exception {
+        Long datasetId = createdDatasetId("우리 것");
+        mockMvc.perform(get("/api/datasets/{id}", datasetId)).andExpect(status().isUnauthorized());
+
+        signup("globex", "owner@globex.io");
+        String otherTenant = login("globex", "owner@globex.io");
+        mockMvc.perform(get("/api/datasets/{id}", datasetId).header("Authorization", "Bearer " + otherTenant))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        mockMvc.perform(get("/api/datasets/{id}", 999_999_999L)
+                        .header("Authorization", "Bearer " + tokens.get(MemberRole.OWNER)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
     // ---------- helpers ----------
 
     private Long uploadedDatasetId(String name) throws Exception {

@@ -4,6 +4,7 @@ import com.datagate.common.config.JwtConfig;
 import com.datagate.common.error.BusinessException;
 import com.datagate.dataset.api.dto.DatasetCreateRequest;
 import com.datagate.dataset.api.dto.DatasetCreateResponse;
+import com.datagate.dataset.api.dto.DatasetDetailResponse;
 import com.datagate.dataset.api.dto.DatasetListResponse;
 import com.datagate.dataset.api.dto.DatasetStatusResponse;
 import com.datagate.dataset.api.dto.DatasetUploadResponse;
@@ -26,9 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 데이터셋 관리 (FR-04 생성·업로드, FR-05 상태 전이, NFR-02 목록).
+ * 데이터셋 관리 (FR-04 생성·업로드, FR-05 상태 전이, NFR-02 목록, FR-03 단건 조회).
  *
- * <p>생성은 새 데이터셋을 토큰의 테넌트에 넣어야 하므로 tenantId를 넘긴다. 기존 데이터셋 작업(목록·업로드·공개·폐기)은
+ * <p>생성은 새 데이터셋을 토큰의 테넌트에 넣어야 하므로 tenantId를 넘긴다. 기존 데이터셋 작업(목록·단건 조회·업로드·공개·폐기)은
  * TenantContext(FR-03)와 테넌트 필터로 요청자 테넌트의 데이터셋만 찾으므로 tenantId를 넘기지 않는다.
  */
 @RestController
@@ -60,6 +61,16 @@ public class DatasetController {
     public DatasetListResponse list(@RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "20") int size) {
         return DatasetListResponse.from(datasetService.list(page, size));
+    }
+
+    /**
+     * 데이터셋 한 건과 컬럼 (FR-03). 조회라 VIEWER도 허용한다.
+     * 다른 테넌트의 데이터셋이면 존재 여부를 숨기려고 없는 ID와 같은 404를 준다.
+     */
+    @GetMapping("/{datasetId}")
+    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'VIEWER')")
+    public DatasetDetailResponse get(@PathVariable Long datasetId) {
+        return DatasetDetailResponse.from(datasetService.get(datasetId));
     }
 
     /**
