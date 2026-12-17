@@ -1,6 +1,7 @@
 package com.datagate.dataset.domain;
 
 import com.datagate.common.common.BaseTimeEntity;
+import com.datagate.common.error.InvalidStateException;
 import com.datagate.tenant.domain.Tenant;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -127,6 +128,47 @@ public class Dataset extends BaseTimeEntity {
             this.datasetVersion++;
         }
         this.rowCount = loadedRowCount;
+    }
+
+    /**
+     * DRAFT → PUBLISHED. 적재된 데이터가 없으면 공개할 수 없다.
+     *
+     * @throws InvalidStateException DRAFT가 아니거나 행 수가 0
+     */
+    public void publish() {
+        checkTransition(DatasetStatus.PUBLISHED);
+        if (rowCount < 1) {
+            throw new InvalidStateException("적재된 데이터가 없는 데이터셋은 공개할 수 없습니다.");
+        }
+        this.status = DatasetStatus.PUBLISHED;
+    }
+
+    /**
+     * PUBLISHED → DEPRECATED.
+     *
+     * @throws InvalidStateException PUBLISHED가 아님
+     */
+    public void deprecate() {
+        checkTransition(DatasetStatus.DEPRECATED);
+        this.status = DatasetStatus.DEPRECATED;
+    }
+
+    /**
+     * CSV 업로드 전에 부른다. DRAFT와 PUBLISHED는 업로드(데이터 교체)를 허용하고, DEPRECATED는 거부한다.
+     * PUBLISHED에서 재업로드해도 상태는 그대로이고 업무 버전만 오른다({@link #completeLoad}).
+     *
+     * @throws InvalidStateException DEPRECATED
+     */
+    public void ensureLoadable() {
+        if (status == DatasetStatus.DEPRECATED) {
+            throw new InvalidStateException("폐기된(DEPRECATED) 데이터셋에는 데이터를 올릴 수 없습니다.");
+        }
+    }
+
+    private void checkTransition(DatasetStatus next) {
+        if (!status.canTransitionTo(next)) {
+            throw new InvalidStateException("데이터셋 상태를 " + status + "에서 " + next + "(으)로 바꿀 수 없습니다.");
+        }
     }
 
     public Long getId() {

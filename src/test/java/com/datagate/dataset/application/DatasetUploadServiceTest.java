@@ -56,6 +56,9 @@ class DatasetUploadServiceTest {
     DatasetUploadService uploadService;
 
     @Autowired
+    DatasetService datasetService;
+
+    @Autowired
     DatasetRepository datasetRepository;
 
     @Autowired
@@ -224,6 +227,40 @@ class DatasetUploadServiceTest {
                             e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         }
         assertThat(columnCount()).isZero();
+    }
+
+    // ---------- 상태별 업로드 (FR-05) ----------
+
+    @Test
+    @DisplayName("공개된 데이터셋에 다시 올리면 데이터를 바꾸고 업무 버전을 올리며, 상태는 PUBLISHED 그대로다")
+    void reuploadPublished() {
+        upload(CSV);
+        datasetService.publish(tenant.getId(), dataset.getId());
+
+        DatasetUploadResult result = upload("id\n1\n");
+
+        assertThat(result.datasetVersion()).isEqualTo(2);
+        assertThat(rowNos()).containsExactly(1L);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM dataset WHERE id = ?", String.class, dataset.getId()))
+                .isEqualTo("PUBLISHED");
+    }
+
+    @Test
+    @DisplayName("폐기된 데이터셋에 올리면 409(INVALID_STATE)이고 기존 데이터는 그대로다")
+    void uploadDeprecatedRejected() {
+        upload(CSV);
+        datasetService.publish(tenant.getId(), dataset.getId());
+        datasetService.deprecate(tenant.getId(), dataset.getId());
+
+        assertThatThrownBy(() -> upload("id\n1\n"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getCode()).isEqualTo("INVALID_STATE");
+                });
+        assertThat(columnCount()).isEqualTo(7);
+        assertThat(rowNos()).containsExactly(1L, 2L, 3L);
+        assertThat(jdbcTemplate.queryForObject("SELECT dataset_version FROM dataset WHERE id = ?", Integer.class, dataset.getId()))
+                .isEqualTo(1);
     }
 
     // ---------- helpers ----------

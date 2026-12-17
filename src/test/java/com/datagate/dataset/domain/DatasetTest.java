@@ -1,5 +1,6 @@
 package com.datagate.dataset.domain;
 
+import com.datagate.common.error.InvalidStateException;
 import com.datagate.tenant.domain.Tenant;
 import com.datagate.tenant.domain.TenantPlan;
 import org.junit.jupiter.api.DisplayName;
@@ -7,8 +8,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DatasetTest {
@@ -106,5 +109,106 @@ class DatasetTest {
         assertThatThrownBy(() -> dataset.completeLoad(rows)).isInstanceOf(IllegalArgumentException.class);
         assertThat(dataset.getRowCount()).isEqualTo(5);
         assertThat(dataset.getDatasetVersion()).isEqualTo(1);
+    }
+
+    // ---------- 상태 전이 (FR-05) ----------
+
+    @Test
+    @DisplayName("적재된 DRAFT는 공개하고, 공개된 데이터셋은 폐기할 수 있다")
+    void publishThenDeprecate() {
+        Dataset dataset = loaded();
+
+        dataset.publish();
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+
+        dataset.deprecate();
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.DEPRECATED);
+    }
+
+    @Test
+    @DisplayName("적재된 데이터가 없는 DRAFT는 공개할 수 없고 DRAFT로 남는다")
+    void publishWithoutRowsRejected() {
+        Dataset dataset = new Dataset(tenant, "이름");
+
+        assertThatThrownBy(dataset::publish)
+                .isInstanceOfSatisfying(InvalidStateException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getCode()).isEqualTo("INVALID_STATE");
+                });
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.DRAFT);
+    }
+
+    @Test
+    @DisplayName("행이 1개면 공개할 수 있다 (경계값)")
+    void publishWithOneRow() {
+        Dataset dataset = new Dataset(tenant, "이름");
+        dataset.completeLoad(1);
+
+        dataset.publish();
+
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("DRAFT는 바로 폐기할 수 없다 (단계 건너뛰기 금지)")
+    void deprecateDraftRejected() {
+        Dataset dataset = loaded();
+
+        assertThatThrownBy(dataset::deprecate).isInstanceOf(InvalidStateException.class);
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.DRAFT);
+    }
+
+    @Test
+    @DisplayName("이미 공개된 데이터셋을 다시 공개할 수 없다")
+    void publishTwiceRejected() {
+        Dataset dataset = loaded();
+        dataset.publish();
+
+        assertThatThrownBy(dataset::publish).isInstanceOf(InvalidStateException.class);
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("폐기된 데이터셋은 다시 공개하거나 폐기할 수 없다")
+    void deprecatedIsFinal() {
+        Dataset dataset = loaded();
+        dataset.publish();
+        dataset.deprecate();
+
+        assertThatThrownBy(dataset::publish).isInstanceOf(InvalidStateException.class);
+        assertThatThrownBy(dataset::deprecate).isInstanceOf(InvalidStateException.class);
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.DEPRECATED);
+    }
+
+    @Test
+    @DisplayName("DRAFT와 PUBLISHED는 업로드할 수 있고, DEPRECATED는 거부한다")
+    void ensureLoadable() {
+        Dataset dataset = new Dataset(tenant, "이름");
+        assertThatCode(dataset::ensureLoadable).doesNotThrowAnyException();
+
+        dataset.completeLoad(1);
+        dataset.publish();
+        assertThatCode(dataset::ensureLoadable).doesNotThrowAnyException();
+
+        dataset.deprecate();
+        assertThatThrownBy(dataset::ensureLoadable).isInstanceOf(InvalidStateException.class);
+    }
+
+    @Test
+    @DisplayName("공개 후 재적재하면 상태는 PUBLISHED 그대로이고 업무 버전이 오른다")
+    void reloadAfterPublishKeepsStatus() {
+        Dataset dataset = loaded();
+        dataset.publish();
+
+        dataset.completeLoad(10);
+
+        assertThat(dataset.getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+        assertThat(dataset.getDatasetVersion()).isEqualTo(2);
+    }
+
+    private Dataset loaded() {
+        Dataset dataset = new Dataset(tenant, "이름");
+        dataset.completeLoad(5);
+        return dataset;
     }
 }

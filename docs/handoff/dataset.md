@@ -1,9 +1,9 @@
-# 데이터셋 (FR-04 구현 완료, PR 리뷰 전)
+# 데이터셋 (FR-04 완료, FR-05 구현 완료·커밋 전)
 
-- 기준일: 2026-12-17 (브랜치 `feat/fr-04-csv-upload`, main `3610741` 기준)
-- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 데이터셋·컬럼 엔티티와 데이터셋 생성 API, CSV 업로드 PR은 아직 안 올림
-- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 데이터셋 생성·CSV 업로드 — **열려 있음**. 10만 행 적재는 성공(로컬, 배치 5,000 기준 약 1.9초). PR 머지 후 닫는다
-- 일정: CSV 업로드는 원래 12/12 일정이었는데 12/17에 끝나서 5일 늦었다. FR-05(12/13)와 목록·N+1(12/14~15)이 밀려 있다
+- 기준일: 2026-12-17 (브랜치 `feat/fr-05-dataset-status`, main `f417135` 기준)
+- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드 — 둘 다 머지됨. FR-05 PR은 아직 안 올림
+- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 닫힘. [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 데이터셋 상태 전이 — **열려 있음**, PR 머지 후 닫는다
+- 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)를 12/17에 했다. 목록·N+1(12/14~15)이 밀려 있다
 
 ## 목표
 
@@ -26,7 +26,8 @@
   - `addColumn(...)`이 양쪽 연관관계를 함께 맞춘다. `getColumns()`는 수정 불가 목록, `clearColumns()`로 전체 삭제
   - `completeLoad(rowCount)`: 행 수 기록. 기존 행 수 > 0(재적재)이면 `datasetVersion` +1. 0행 이하는 예외
 - `DatasetColumn`: 생성은 `Dataset.addColumn`으로만. std_name은 `^[a-z][a-z0-9_]*$`, ordinal_position 1 이상, created_at만 Auditing
-- `DatasetStatus`: DRAFT / PUBLISHED / DEPRECATED (전이 메서드는 아직 없음)
+- `DatasetStatus`: DRAFT / PUBLISHED / DEPRECATED. 허용 전이는 `canTransitionTo`에만 정의 (DRAFT→PUBLISHED, PUBLISHED→DEPRECATED. 나머지 7개 조합 거부)
+- 상태 전이 (FR-05): `Dataset.publish()`(DRAFT이고 행 수 ≥ 1), `deprecate()`(PUBLISHED), `ensureLoadable()`(DEPRECATED면 거부). 위반은 `common/error/InvalidStateException`(409 `INVALID_STATE`)
 - `ColumnDataType`: STRING / INTEGER / DECIMAL / BOOLEAN / DATE / DATETIME
 - `ColumnTypeInferrer`: 값을 저장하지 않고 후보 타입을 좁힌다. 우선순위 BOOLEAN → INTEGER → DECIMAL → DATE → DATETIME, 없으면 STRING
   - 빈 값 제외(전부 비면 STRING), BOOLEAN은 true/false만(대소문자 무시), 0으로 시작하는 여러 자리 정수부(007)는 숫자 아님, INTEGER는 long 범위
@@ -41,12 +42,15 @@
 | --- | --- | --- | --- |
 | POST | `/api/datasets` | OWNER, ADMIN | 201 `{datasetId, name, status, datasetVersion}` |
 | POST | `/api/datasets/{id}/upload` (multipart `file`) | OWNER, ADMIN | 200 `{datasetId, datasetVersion, rowCount, columns[{ordinalPosition, sourceName, stdName, dataType}], elapsedMs}` |
+| POST | `/api/datasets/{id}/publish` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
+| POST | `/api/datasets/{id}/deprecate` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
 
 - 생성: 요청 `{name}`. 테넌트는 토큰의 `tenantId`에서만. VIEWER 403, 토큰 없음·위조 401, 같은 테넌트 이름 중복(대소문자 무시) 409, 빈 이름·201자 이상 400
-- 업로드: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404(`NOT_FOUND`), CSV 오류 400(`INVALID_CSV`, 몇 번째 행인지 메시지에 포함), file 파트 누락 400(`INVALID_INPUT`), 50MB 초과 413(`FILE_TOO_LARGE`), 동시 수정 409(`CONFLICT`)
+- 공개·폐기: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404, 허용 안 된 전이·0행 공개 409(`INVALID_STATE`), 동시 수정 409(`CONFLICT`, @Version)
+- 업로드: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404(`NOT_FOUND`), DEPRECATED 409(`INVALID_STATE`), CSV 오류 400(`INVALID_CSV`, 몇 번째 행인지 메시지에 포함), file 파트 누락 400(`INVALID_INPUT`), 50MB 초과 413(`FILE_TOO_LARGE`), 동시 수정 409(`CONFLICT`)
 
 ### 업로드 처리 흐름 (`DatasetUploadService`, 한 트랜잭션)
-1. `findByIdAndTenantId`로 조회 (테넌트 필터 전이라 직접 조건)
+1. `findByIdAndTenantId`로 조회 (테넌트 필터 전이라 직접 조건) → `ensureLoadable()` (파일 읽기 전, DEPRECATED면 409)
 2. 1차 읽기: UTF-8 엄격 디코딩, BOM 제거, 헤더 검증(빈 값, 200자, 대소문자 무시 중복), 행마다 값 개수 검증, 컬럼별 타입 판단. DB에 쓰지 않는다
 3. std_name 변환 → `clearColumns` → `flush` → `addColumn` → `flush`
 4. `DELETE FROM data_row WHERE dataset_id = ?`
@@ -60,26 +64,26 @@
 - 순방향·역방향 두 번 재서 실행 순서 효과가 아닌 것을 확인. 1차 읽기는 약 0.2초
 
 ### 테스트 (파라미터 테스트는 케이스 수로 셈)
-- 단위: `DatasetTest` 13, `DatasetColumnTest` 19, `ColumnTypeInferrerTest` 23, `StdNameConverterTest` 23
+- 단위: `DatasetTest` 21, `DatasetStatusTest` 9(3×3 전이 전체), `DatasetColumnTest` 19, `ColumnTypeInferrerTest` 23, `StdNameConverterTest` 23
 - `DatasetRepositoryTest` 11: DB 기본값, 이름 UNIQUE(대소문자 무시), cascade 저장·정렬, orphanRemoval, 컬럼 UNIQUE 2종, `lock_version` 증가, FK
 - `DataRowJdbcRepositoryTest` 6: 배치 적재, JSON·FK·PK 제약, 데이터셋별 삭제, **rewrite 적용 확인**(1,000행 → `Com_insert` 1~5)
-- `DatasetUploadServiceTest` 13 (@Transactional 없이 실제 커밋, batch-size 2): 타입·std_name·따옴표/쉼표/줄바꿈 값, 재업로드 교체·버전 증가, 값 개수 불일치 400 + 기존 데이터 유지, **적재 도중 실패 시 전체 롤백**, BOM, EUC-KR 400, 빈 파일·헤더만·빈 헤더·중복 헤더·깨진 따옴표 400, 헤더 200/201자, 다른 테넌트·없는 ID 404
+- `DatasetUploadServiceTest` 15 (PUBLISHED 재업로드 상태 유지·버전 +1, DEPRECATED 409 + 기존 데이터 유지 포함. @Transactional 없이 실제 커밋, batch-size 2): 타입·std_name·따옴표/쉼표/줄바꿈 값, 재업로드 교체·버전 증가, 값 개수 불일치 400 + 기존 데이터 유지, **적재 도중 실패 시 전체 롤백**, BOM, EUC-KR 400, 빈 파일·헤더만·빈 헤더·중복 헤더·깨진 따옴표 400, 헤더 200/201자, 다른 테넌트·없는 ID 404
   - flush 한 줄을 지우면 재업로드 테스트가 `Duplicate entry '1-대여소명'`으로 실패하는 것을 확인함
-- `DatasetControllerTest` 13: 생성 7 + 업로드(OWNER/ADMIN 200, VIEWER 403, 401, 다른 테넌트 404, 빈 파일·파트 누락·형식 오류 400)
+- `DatasetControllerTest` 21: 생성 7 + 업로드 6(OWNER/ADMIN 200, VIEWER 403, 401, 다른 테넌트 404, 빈 파일·파트 누락·형식 오류 400) + 상태 전이 8(OWNER/ADMIN 공개·폐기, VIEWER 403, 401, 다른 테넌트·없는 ID 404, 허용 안 된 전이 409, 0행 공개 409, DEPRECATED 업로드 409)
+- 12/17 결함 주입 확인: 업로드 서비스의 `ensureLoadable()` 호출을 지우면 서비스·컨트롤러 테스트 2개가 실패
 - `DatasetUploadSizeLimitTest` 1: 실제 서버(RANDOM_PORT), 한도를 1KB로 낮춰 한도 안 404 / 초과 413
 - 성능: `perf/DatasetUploadPerfTest`, `DatasetUploadNoRewritePerfTest` (`@Tag("perf")`, `./gradlew perfTest`로만 실행)
 
 ## 남은 것
 
-- [ ] **FR-04 PR 올리기** → 리뷰·머지 후 이슈 #4 닫기
+- [ ] **FR-05 커밋·PR** (`FR-05 데이터셋 상태 전이`) → 머지 후 이슈 #5 닫기
 - [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
-- [ ] **상태 전이 도메인 메서드 (FR-05)**: DRAFT → PUBLISHED → DEPRECATED, 허용 안 된 전이는 예외, setter 금지 (CLAUDE.md)
-  - 업로드를 어떤 상태에서 허용할지 함께 정한다 (지금은 상태 검사 없음. PUBLISHED 재업로드 허용 여부)
+- [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
 - [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)**
   - `default_batch_fetch_size: 100`이 전역으로 켜져 있어 그대로는 N+1이 안 보인다. 재현할 때 잠깐 끄고 전후 쿼리 수를 측정
   - 목록 API가 테넌트 필터보다 먼저다. tenantId 조건을 직접 걸고 주석·PR에 이유를 쓰거나, 필터를 앞당길지 정한다
 - [ ] 단건 조회 API: 테넌트 필터(FR-03) 이후
-- [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드 포함. 지금은 409 처리기만 있다
+- [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
 - [ ] 테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토
 
 ## 결정사항
@@ -105,6 +109,11 @@
 | 12/17 | 성능 테스트는 `@Tag("perf")`로 기본 `test`에서 제외, `perfTest` 태스크 | 약 5분 걸린다 |
 | 12/17 | 배치 크기 기본값 5,000 (처음 1,000) | 로컬 측정 4.1초 → 1.9초. 5,000행 배치는 약 0.75MB라 MySQL 패킷 한도(64MB)보다 훨씬 작다. EC2에서 다시 확인 |
 | 12/17 | 표준용어 사전(한글 → 영문)은 범위 밖, 한글 헤더는 `col_{순번}` + 접미사 | 한계: "설명"처럼 "명"으로 끝나면 `_nm`이 붙는다 |
+| 12/17 | 전이는 DRAFT→PUBLISHED, PUBLISHED→DEPRECATED만. 건너뛰기·되돌리기·같은 상태 전이는 예외 | FR-05 기준 문장 그대로. 안 쓰는 DRAFT는 나중에 삭제로 처리 |
+| 12/17 | 행 수 0이면 공개 거부 | 빈 데이터셋을 Open API로 공개할 의미가 없다 |
+| 12/17 | 업로드는 DRAFT·PUBLISHED 허용, DEPRECATED 거부. PUBLISHED 재업로드는 상태 유지 + 업무 버전 +1 | "데이터 교체 시 업무 버전 증가"는 공개 데이터 교체에서 의미가 있다 |
+| 12/17 | 상태 위반은 새 `InvalidStateException`(409 `INVALID_STATE`, common/error) | IllegalStateException 일괄 409는 프레임워크 예외까지 409가 된다. FR-06에서 재사용 (common 추가는 승인받음) |
+| 12/17 | API는 `POST /{id}/publish`, `/deprecate` 동작별 엔드포인트 | 도메인 메서드와 1:1. 범용 `PATCH {status}`는 임의 전이 요청을 받게 된다 |
 
 ## 관련 파일 / 테이블
 
@@ -114,14 +123,16 @@
 - `src/main/java/com/datagate/dataset/infra/` (`DatasetRepository`: `existsByTenantIdAndName`, `findByIdAndTenantId` / `DataRowJdbcRepository`)
 - `src/main/java/com/datagate/dataset/application/` (`DatasetService`, `DatasetUploadService`, `DatasetUploadResult`, `CsvInput`)
 - `src/main/java/com/datagate/dataset/api/DatasetController.java`, `api/dto/` (`DatasetCreateRequest`, `DatasetCreateResponse`, `DatasetUploadResponse`)
-- 다른 기능 파일을 승인받고 수정함 (12/17): `build.gradle`(commons-csv, perfTest), `application.yml`(multipart 50MB, rewrite, `datagate.upload.batch-size`), `common/error/GlobalExceptionHandler`(413, 409, multipart 400)
+- 다른 기능 파일을 승인받고 수정함 (12/17): `build.gradle`(commons-csv, perfTest), `application.yml`(multipart 50MB, rewrite, `datagate.upload.batch-size`), `common/error/GlobalExceptionHandler`(413, 409, multipart 400), `common/error/InvalidStateException`(새 파일, FR-05)
+- `api/dto/DatasetStatusResponse` (FR-05), 테스트 `dataset/domain/DatasetStatusTest`
 - 테스트: `dataset/domain/*Test`, `dataset/infra/DatasetRepositoryTest`, `DataRowJdbcRepositoryTest`, `dataset/application/DatasetUploadServiceTest`, `dataset/api/DatasetControllerTest`, `DatasetUploadSizeLimitTest`, `dataset/perf/*`
 
 ## 주의사항
 
 - 테넌트 필터(FR-03)가 아직 없다. Dataset을 조회하는 곳은 tenantId 조건을 직접 걸고, 이유를 주석과 PR에 쓴다. `DataRowJdbcRepository`는 JPA가 아니라서 필터가 생겨도 걸리지 않는다. 호출 전에 데이터셋 소유를 확인해야 한다
 - `datasetVersion`(업무 버전)과 `lockVersion`(JPA 낙관적 락)을 섞지 않는다. 데이터 교체 시 올리는 것은 `datasetVersion`이고, `completeLoad`만 올린다
-- 상태(`status`)는 setter로 바꾸지 않는다. FR-05에서 전이 도메인 메서드로만 바꾼다
+- 상태(`status`)는 setter로 바꾸지 않는다. `publish()`·`deprecate()`로만 바꾸고, 허용 전이 표는 `DatasetStatus.canTransitionTo` 한곳에만 둔다
+- 업로드 서비스의 `ensureLoadable()`은 파일을 읽고 기존 행을 지우기 전에 불러야 한다
 - 컬럼은 `Dataset.addColumn`으로만 만든다. `getColumns()`는 수정 불가 목록이다
 - `clearColumns()`와 `addColumn()` 사이의 `em.flush()`를 지우지 않는다. 지우면 Hibernate가 INSERT를 DELETE보다 먼저 실행해 UNIQUE에 걸린다 (`DatasetUploadServiceTest.reuploadReplaces`가 잡는다)
 - 업로드 서비스 테스트는 @Transactional이 없다(실제 커밋·롤백 확인용). 새 테스트를 추가하면 `@AfterEach` 정리에 맞춰 데이터를 만든다
