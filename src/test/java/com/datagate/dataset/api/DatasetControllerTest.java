@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,13 +31,14 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 데이터셋 생성·CSV 업로드 API (FR-04), 상태 전이 API (FR-05). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
+ * 데이터셋 생성·CSV 업로드 API (FR-04), 상태 전이 API (FR-05), 목록 API (NFR-02). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
  * 각 테스트는 @Transactional로 끝나면 롤백된다.
  */
 @SpringBootTest
@@ -319,6 +321,82 @@ class DatasetControllerTest {
         upload(owner, datasetId, csvFile("a\n1\n"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    }
+
+    // ---------- 목록 (NFR-02) ----------
+
+    @ParameterizedTest(name = "{0}은 목록을 볼 수 있다")
+    @EnumSource(value = MemberRole.class, names = {"OWNER", "ADMIN", "VIEWER"})
+    @DisplayName("목록: 모든 역할 200. 기본 page 0·size 20, 최근 생성 순, 컬럼은 ordinal 순서")
+    void list(MemberRole role) throws Exception {
+        Long draft = createdDatasetId("빈 데이터셋");
+        Long uploaded = createdDatasetId("대여소");
+        upload(tokens.get(MemberRole.OWNER), uploaded, csvFile("대여소명,설치일\n강남,2024-01-02\n"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/datasets").header("Authorization", "Bearer " + tokens.get(role)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(1))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].datasetId").value(uploaded))
+                .andExpect(jsonPath("$.content[0].name").value("대여소"))
+                .andExpect(jsonPath("$.content[0].status").value("DRAFT"))
+                .andExpect(jsonPath("$.content[0].datasetVersion").value(1))
+                .andExpect(jsonPath("$.content[0].rowCount").value(1))
+                .andExpect(jsonPath("$.content[0].createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.content[0].columns.length()").value(2))
+                .andExpect(jsonPath("$.content[0].columns[0].ordinalPosition").value(1))
+                .andExpect(jsonPath("$.content[0].columns[1].stdName").value(containsString("_dt")))
+                .andExpect(jsonPath("$.content[0].columns[1].dataType").value("DATE"))
+                .andExpect(jsonPath("$.content[0].columns[0].sourceName").doesNotExist())
+                .andExpect(jsonPath("$.content[1].datasetId").value(draft))
+                .andExpect(jsonPath("$.content[1].columns.length()").value(0))
+                .andExpect(jsonPath("$.content[0].tenant").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("목록: page·size를 지정하면 그 페이지를 준다")
+    void listPaging() throws Exception {
+        Long first = createdDatasetId("첫째");
+        createdDatasetId("둘째");
+
+        mockMvc.perform(get("/api/datasets").param("page", "1").param("size", "1")
+                        .header("Authorization", "Bearer " + tokens.get(MemberRole.VIEWER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(1))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.content[0].datasetId").value(first));
+    }
+
+    @Test
+    @DisplayName("목록: 토큰이 없으면 401")
+    void listUnauthorized() throws Exception {
+        mockMvc.perform(get("/api/datasets")).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest(name = "page={0}, size={1}")
+    @CsvSource({"-1, 20", "0, 0", "0, 101"})
+    @DisplayName("목록: page 음수, size 0·101은 400")
+    void listInvalidPaging(String page, String size) throws Exception {
+        mockMvc.perform(get("/api/datasets").param("page", page).param("size", size)
+                        .header("Authorization", "Bearer " + tokens.get(MemberRole.OWNER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("목록: size 100(최대)은 허용")
+    void listMaxSize() throws Exception {
+        mockMvc.perform(get("/api/datasets").param("size", "100")
+                        .header("Authorization", "Bearer " + tokens.get(MemberRole.OWNER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100));
     }
 
     // ---------- helpers ----------

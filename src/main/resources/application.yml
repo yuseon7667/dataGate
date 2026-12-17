@@ -22,6 +22,10 @@ spring:
     properties:
       hibernate:
         default_batch_fetch_size: 100
+        # 컬렉션 fetch join + 페이징에서 Hibernate가 LIMIT을 서브쿼리로 내리지 못하면(예: 컬렉션 필드로 먼저 정렬)
+        # 전부 읽어 메모리에서 자른다(HHH90003004 경고). 경고 대신 예외로 바꿔 바로 드러낸다 (NFR-02)
+        query:
+          fail_on_pagination_over_collection_fetch: true
   flyway:
     enabled: true
     locations: classpath:db/migration

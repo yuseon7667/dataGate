@@ -55,6 +55,24 @@ docker compose up -d          # 로컬 MySQL·Redis
 - 켜고 나서는 배치가 클수록 빠르다(DB 왕복 수 200회 → 20회). 차이가 이만큼 큰 데에는 로컬 Docker Desktop의 네트워크 왕복 비용이 섞였을 수 있어, EC2에서 다시 잰다
 - 1차 읽기(파일 전체 파싱 + 타입 판단)는 0.2초로, 파일을 두 번 읽는 비용은 적재 시간에 비해 작다
 
+### 데이터셋 목록 N+1 (NFR-02)
+
+- 조건: `GET /api/datasets`와 같은 서비스 경로(`DatasetService.list`), 데이터셋마다 컬럼 5개, 다음 페이지가 있는 첫 페이지
+- 방법: Hibernate Statistics의 `prepareStatementCount`(Hibernate가 실행한 SQL 수). 테스트가 숫자를 assert로 고정한다. 측정일 2026-12-17
+  - 전: `DatasetListNPlusOneTest` (이 클래스에서만 `default_batch_fetch_size=1`)
+  - 후: `DatasetListQueryCountTest` (전역 `default_batch_fetch_size: 100`)
+
+| 한 페이지 데이터셋 수 | 전: 배치 로딩 끔 | 후: 배치 크기 100 |
+| --- | --- | --- |
+| 1 | 3 | 3 |
+| 10 | 12 | 3 |
+| 50 | 52 | 3 |
+| 100 | 102 | 3 |
+
+- 전: 목록 1 + count 1 + 데이터셋마다 컬럼 1 = **2 + N**. 후: 목록 1 + count 1 + 컬럼 `IN (...)` 1 = **3 고정**. 페이지 최대 크기(100)를 배치 크기와 맞춰 IN 쿼리가 한 번에 끝난다
+- 첫 페이지 결과가 size보다 적으면 Spring Data가 count를 생략해 2, 빈 목록이면 1
+- 컬렉션 fetch join + 페이징: Hibernate 7.4 + MySQL에서는 메모리 페이징이 아니라 LIMIT을 서브쿼리(derived table)로 내려 쿼리 1개로 DB 페이징이 됐다 (`DatasetListFetchStrategyTest`에서 SQL 확인). 그래도 inner join이라 컬럼 없는 데이터셋이 빠지고, 컬렉션 필드로 먼저 정렬하면 메모리 페이징으로 바뀌어서 배치 로딩을 택했다. 메모리 페이징은 `fail_on_pagination_over_collection_fetch: true`로 예외가 나게 했다
+
 ## 비용
 
 (작성 예정)

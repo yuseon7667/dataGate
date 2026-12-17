@@ -1,9 +1,9 @@
-# 데이터셋 (FR-04·FR-05 완료, FR-03 필터 적용됨. 목록·N+1 남음)
+# 데이터셋 (FR-04·FR-05 완료, NFR-02 목록·N+1 구현 — PR 전)
 
-- 기준일: 2026-12-17 (main `a295cf6` 기준)
+- 기준일: 2026-12-17 (main `037a83a`에서 `feat/nfr-02-dataset-list` 브랜치, 커밋 전)
 - 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이 — 모두 머지됨
 - 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04], [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 닫힘
-- 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)도 12/17에 했다. 목록·N+1(12/14~15)은 FR-03 테넌트 필터 뒤로 미뤘다 (아래 결정사항)
+- 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)도 12/17에 했다. 목록·N+1(12/14~15)은 FR-03 테넌트 필터 뒤로 미뤄 12/17에 구현했다 (아래 결정사항)
 
 ## 목표
 
@@ -44,6 +44,9 @@
 | POST | `/api/datasets/{id}/upload` (multipart `file`) | OWNER, ADMIN | 200 `{datasetId, datasetVersion, rowCount, columns[{ordinalPosition, sourceName, stdName, dataType}], elapsedMs}` |
 | POST | `/api/datasets/{id}/publish` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
 | POST | `/api/datasets/{id}/deprecate` | OWNER, ADMIN | 200 `{datasetId, status, datasetVersion}` |
+| GET | `/api/datasets?page=0&size=20` | OWNER, ADMIN, VIEWER | 200 `{content[{datasetId, name, status, datasetVersion, rowCount, createdAt, updatedAt, columns[{ordinalPosition, stdName, dataType}]}], page, size, totalElements, totalPages, hasNext}` |
+
+- 목록 (NFR-02): 정렬은 `id DESC`(최근 생성 순) 고정, `sort` 파라미터 없음. page 0 이상, size 1~100(`DatasetService.MAX_PAGE_SIZE`), 범위 밖 400(`INVALID_INPUT`). 401. 테넌트는 필터로만 거른다(쿼리에 tenantId 조건 없음)
 
 - 생성: 요청 `{name}`. 테넌트는 토큰의 `tenantId`에서만. VIEWER 403, 토큰 없음·위조 401, 같은 테넌트 이름 중복(대소문자 무시) 409, 빈 이름·201자 이상 400
 - 공개·폐기: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404, 허용 안 된 전이·0행 공개 409(`INVALID_STATE`), 동시 수정 409(`CONFLICT`, @Version)
@@ -57,6 +60,16 @@
 5. 2차 읽기: `{std_name: 원본 문자열}` JSON(LinkedHashMap 순서 유지)을 `datagate.upload.batch-size`(기본 5,000)씩 `batchUpdate`
 6. `completeLoad(rowCount)`
 - 메모리는 행 수가 아니라 배치 크기에 비례한다 (두 번 다 한 줄씩 스트리밍)
+
+### 목록 조회와 N+1 (NFR-02)
+- `DatasetRepository.findVisible(Pageable)`: `@Query("select d from Dataset d")` + countQuery. 필터 기반, fetch join 없음
+- `DatasetService.list(page, size)`: readOnly 트랜잭션, `TenantContext.require()`, 트랜잭션 안에서 `DatasetSummary`(application record)로 옮긴다 (OSIV 꺼짐 → 밖에서 컬럼 접근하면 LazyInitializationException)
+- 컬럼은 전역 `default_batch_fetch_size: 100`으로 IN 한 번에 읽는다
+- 쿼리 수 (Hibernate Statistics `prepareStatementCount`, README에 표)
+  - 배치 끔: 2 + N (1개 → 3, 10 → 12, 50 → 52, 100 → 102)
+  - 배치 100: **3 고정** (목록 + count + 컬럼 IN). 첫 페이지가 size 미만이면 count 생략으로 2, 빈 목록 1
+- `application.yml`에 `hibernate.query.fail_on_pagination_over_collection_fetch: true` 추가 (메모리 페이징이면 예외. 12/17 승인)
+- **발견**: Hibernate 7.4 + MySQL은 컬렉션 fetch join + 페이징을 메모리 페이징이 아니라 derived table(`from (select ... where tenant_id = ? and exists(...) order by id limit ?,?) join dataset_column`)로 DB에서 페이징한다. 필터 조건도 서브쿼리 안에 들어간다. 메모리 페이징은 derived table로 못 내릴 때(컬렉션 필드로 먼저 정렬 등)만 일어난다 (jar의 `AbstractSqmSelectionQuery.isPaginationPushedToDerivedTable`과 SQL 로그로 확인)
 
 ### 측정 (README "측정 수치"에 표 전체)
 - 10만 행, 8컬럼, 8.7MB, 로컬 Docker Desktop + Testcontainers MySQL 8.4
@@ -73,15 +86,24 @@
 - 12/17 결함 주입 확인: 업로드 서비스의 `ensureLoadable()` 호출을 지우면 서비스·컨트롤러 테스트 2개가 실패
 - `DatasetUploadSizeLimitTest` 1: 실제 서버(RANDOM_PORT), 한도를 1KB로 낮춰 한도 안 404 / 초과 413
 - 성능: `perf/DatasetUploadPerfTest`, `DatasetUploadNoRewritePerfTest` (`@Tag("perf")`, `./gradlew perfTest`로만 실행)
+- NFR-02 (12/17, 모두 @Transactional 없이 커밋 후 조회. 같은 영속성 컨텍스트에 엔티티가 남으면 컬럼 쿼리가 안 나가 쿼리 수가 적게 세어진다)
+  - `application/DatasetListQueryCountTest` 11: 쿼리 3 고정(1·10·50·100개), count 생략 2, 빈 목록 1, 페이지 경계(21개/20씩), 다른 테넌트 제외, 컬럼 ordinal 순서·컬럼 없는 데이터셋, page/size 검증, TenantContext 없음
+  - `application/DatasetListNPlusOneTest` 4: `default_batch_fetch_size=1` 컨텍스트에서 2 + N (컨텍스트·컨테이너가 하나 더 뜸)
+  - `infra/DatasetListFetchStrategyTest` 4 [학습]: fetch join + 필터(B 컬럼 안 섞임, 쿼리 1), fetch join + 페이징 derived table SQL, 컬렉션 필드 정렬 + 페이징 → fail 설정 예외, `DatasetColumn` 직접 조회는 필터 없음
+  - `api/DatasetListIsolationTest` 2 (MockMvc, 실제 토큰): A/B 각자 자기 것만·totalElements, B에만 있으면 A 빈 목록
+  - `DatasetControllerTest` +9: 역할 3개 200·응답 구조, page/size 지정, 401, 400 3개, size 100 허용
+  - 테스트 지원: `dataset/support/DatasetListFixture`(커밋·정리), `QueryCounter`(Statistics를 측정 중에만 켬)
+  - 결함 주입: `Dataset`의 `@Filter` 삭제 → 11개 실패(쿼리 수 8, 격리 2, fetch join 1). 전역 배치 크기 삭제 → 4개 실패(10·50·100개, count 생략. 1개짜리는 2+1=3이라 구분 못 함)
+- 전체 `./gradlew test` 300개 통과, JaCoCo 라인 96.9% (663/684)
 
 ## 남은 것
 
 - [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
-- [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)** — FR-03 테넌트 필터 적용됨 (12/17), 이제 진행 가능
-  - `default_batch_fetch_size: 100`이 전역으로 켜져 있어 그대로는 N+1이 안 보인다. 재현할 때 잠깐 끄고 전후 쿼리 수를 측정
-  - 12/17 결정으로 필터(FR-03)를 먼저 만든다. 목록 쿼리는 tenantId 조건을 직접 걸지 않고 필터 기반으로 작성한다
-- [ ] 단건 조회 API: `DatasetService.getOwned` 재사용 (FR-03 적용됨)
+- [x] 데이터셋 목록 API + N+1 재현·해결 (NFR-02) — 12/17 구현·테스트 통과
+  - [ ] 커밋·PR (`NFR-02 데이터셋 목록 API와 N+1 개선`), 이슈 연결
+  - [ ] (선택) local 프로필 + p6spy 로그로 실제 요청의 전후 SQL을 한 번 보고 README에 붙이기 (계획에 있었지만 아직 안 함)
+- [ ] 단건 조회 API `GET /api/datasets/{id}`: NFR-02 머지 직후 별도 PR. `DatasetService.getOwned` 재사용, 컬럼 포함 응답, 다른 테넌트·없는 ID 404
 - [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
 - [x] ~~테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토~~ → 12/17 `findVisibleById`(JPQL, 필터 기반)로 교체. 자세한 내용은 `tenant-isolation.md`
 
@@ -115,6 +137,14 @@
 | 12/17 | API는 `POST /{id}/publish`, `/deprecate` 동작별 엔드포인트 | 도메인 메서드와 1:1. 범용 `PATCH {status}`는 임의 전이 요청을 받게 된다 |
 | 12/17 | 목록 API·N+1(NFR-02)보다 테넌트 필터(FR-03)를 먼저 한다 (일정 순서 변경) | 목록을 처음부터 필터 기반으로 만들어 필터 우회 쿼리를 늘리지 않는다. FR-06 api_application도 필터가 필요. 12/16(Testcontainers)이 이미 끝나 있어 실제 지연은 약 2일, 12/31 버퍼로 흡수 |
 
+| 12/17 | 목록 권한 OWNER·ADMIN·VIEWER, 응답에 컬럼 목록(ordinalPosition, stdName, dataType) 포함, 테넌트 정보는 넣지 않음 | 조회는 읽기 권한. 카탈로그에 컬럼 구성이 필요하고, 컬렉션을 써야 N+1이 생긴다. 테넌트(LAZY)를 넣으면 N+1이 하나 더 생긴다 |
+| 12/17 | 정렬 `id DESC` 고정, offset 페이징(`page`·`size` 파라미터, Pageable 리졸버 안 씀), size 최대 100, 응답은 직접 만든 DTO | 임의 sort를 막는다. 테넌트당 데이터셋은 수십~수백 개. 커서는 FR-08 data_row에서. 최대 크기를 배치 크기와 맞춰 쿼리 수 고정. PageImpl 직렬화는 구조가 불안정 |
+| 12/17 | N+1 해결은 전역 `default_batch_fetch_size`(100), fetch join·QueryDSL 프로젝션은 안 씀 | 페이징이 DB에서 되고 코드가 가장 단순하다. fetch join은 inner join이라 컬럼 없는 DRAFT가 빠지고, 조건에 따라 메모리 페이징이 된다. QueryDSL은 `JPAQueryFactory` 설정이 필요하고 필터 안 걸리는 컬럼 쿼리를 손으로 써야 한다 |
+| 12/17 | `fail_on_pagination_over_collection_fetch: true` (application.yml) | 메모리 페이징을 경고가 아니라 예외로 드러낸다 |
+| 12/17 | 쿼리 수는 Hibernate Statistics(런타임에 켬)로 센다. 새 라이브러리 없음 | 설정·의존성 변경 없이 테스트에서 숫자를 assert할 수 있다. 전역 카운터라 병렬 테스트를 켜면 다시 검토 |
+| 12/17 | N+1 재현은 `default_batch_fetch_size=1` 별도 컨텍스트 테스트로 상설화 | 설정 파일을 잠깐 바꿨다 되돌리는 대신 "전" 수치를 코드에 남긴다 |
+| 12/17 | 단건 조회는 별도 PR | NFR-02 PR은 N+1 전후 수치 하나에 집중 |
+
 ## 관련 파일 / 테이블
 
 - 테이블: `dataset`, `dataset_column` (V3), `data_row` (V4)
@@ -125,6 +155,7 @@
 - `src/main/java/com/datagate/dataset/api/DatasetController.java`, `api/dto/` (`DatasetCreateRequest`, `DatasetCreateResponse`, `DatasetUploadResponse`)
 - 다른 기능 파일을 승인받고 수정함 (12/17): `build.gradle`(commons-csv, perfTest), `application.yml`(multipart 50MB, rewrite, `datagate.upload.batch-size`), `common/error/GlobalExceptionHandler`(413, 409, multipart 400), `common/error/InvalidStateException`(새 파일, FR-05)
 - `api/dto/DatasetStatusResponse` (FR-05), 테스트 `dataset/domain/DatasetStatusTest`
+- NFR-02: `application/DatasetSummary`, `api/dto/DatasetListResponse`, `DatasetRepository.findVisible`, `DatasetService.list`, `DatasetController.list`. 다른 기능 파일: `application.yml`(`fail_on_pagination_over_collection_fetch`, 승인받음). 테스트 `dataset/support/*`, `DatasetListQueryCountTest`, `DatasetListNPlusOneTest`, `DatasetListFetchStrategyTest`, `DatasetListIsolationTest`
 - 테스트: `dataset/domain/*Test`, `dataset/infra/DatasetRepositoryTest`, `DataRowJdbcRepositoryTest`, `dataset/application/DatasetUploadServiceTest`, `dataset/api/DatasetControllerTest`, `DatasetUploadSizeLimitTest`, `dataset/perf/*`
 
 ## 주의사항
@@ -140,4 +171,8 @@
 - 성능 측정 숫자는 로컬 Docker Desktop 기준이다. EC2 배포 후 다시 재서 README를 고친다
 - 이름 길이 검증은 `Dataset.normalizeName`에만 둔다. DTO에 `@Size`를 추가하지 않는다
 - 이름 중복은 DB collation(`utf8mb4_unicode_ci`)이 대소문자를 무시해서 판단한다. 앱에서 따로 소문자로 바꿔 비교하지 않는다 (헤더 중복 검사는 예외. 위 결정사항 참고)
-- `default_batch_fetch_size: 100` 때문에 N+1이 그대로는 안 보인다 (목록 API 재현 시 주의)
+- `default_batch_fetch_size: 100` 때문에 N+1이 그대로는 안 보인다. 재현은 `DatasetListNPlusOneTest`처럼 별도 컨텍스트에서 1로 낮춘다
+- 목록 size 최댓값(100)을 `default_batch_fetch_size`보다 크게 올리면 컬럼 IN 쿼리가 여러 번 나간다. 둘을 같이 바꾼다
+- 쿼리 수 테스트는 @Transactional을 걸지 않는다. 데이터를 만든 영속성 컨텍스트에서 조회하면 컬럼 쿼리가 안 나가 실제보다 적게 센다
+- 목록 응답에 테넌트 등 다른 LAZY 연관을 추가하면 새 N+1이 생긴다. 추가할 때 `DatasetListQueryCountTest` 기대값이 그대로인지 본다
+- 목록 쿼리에도 tenantId 조건을 직접 걸지 않는다. 걸면 필터가 고장 나도 격리 테스트가 통과한다
