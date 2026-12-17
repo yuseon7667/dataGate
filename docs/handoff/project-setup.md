@@ -1,6 +1,6 @@
 # 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
 
-- 기준일: 2026-12-17 (브랜치 `feat/fr-04-csv-upload`. 12/17 항목은 FR-04 PR이 머지되면 main에 들어간다)
+- 기준일: 2026-12-17 (FR-03 브랜치 `feat/fr-03-tenant-isolation`, PR [#22](https://github.com/yuseon7667/dataGate/pull/22). 머지되면 main에 들어간다)
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
@@ -34,12 +34,17 @@
     - 413 `FILE_TOO_LARGE`: `MaxUploadSizeExceededException`
     - 400 `INVALID_INPUT`: `MultipartException`, `MissingServletRequestPartException` (multipart가 아니거나 file 파트 누락)
   - 기능별 코드는 `BusinessException(status, code, message)`로 만든다 (예: dataset의 404 `NOT_FOUND`, 400 `INVALID_CSV`). 핸들러를 늘리지 않아도 된다
+- 테넌트 격리 기반 (12/17, FR-03, 자세한 내용은 `tenant-isolation.md`)
+  - 새 패키지 `common/tenant`: `TenantContext`, `TenantContextFilter`, `@FilterDef`(package-info), `TenantFilters`
+  - **Boot 기본 `transactionManager`를 `TenantFilterJpaTransactionManager`로 대체** (`TenantFilterConfig`). 트랜잭션 시작·참여 때 테넌트 필터를 켜고 끈다. 자동 설정과 같게 `TransactionManagerCustomizers`를 적용
+  - `SecurityConfig`: `BearerTokenAuthenticationFilter` 뒤에 `TenantContextFilter` 추가
 - 테스트 기반: `TestcontainersConfiguration`(MySQL 8.4, Redis 7, `@ServiceConnection`)
   - 통합 테스트는 `@SpringBootTest` + `@Transactional` 롤백
   - 예외 (12/17): 실제 커밋·롤백을 봐야 하는 테스트(`DatasetUploadServiceTest`)와 실제 서버 테스트(`DatasetUploadSizeLimitTest`, RANDOM_PORT)는 @Transactional 없이 `@AfterEach`에서 직접 지운다
+  - 예외 (12/17, FR-03): 테넌트 필터를 검증하는 테스트(`TenantFilterTest`, `TenantIsolationIntegrationTest`)도 @Transactional 없이 쓴다. 테스트 트랜잭션이 먼저 시작되면 실제 요청과 다른 경로를 탄다
 - 성능 측정 테스트 (12/17): `@Tag("perf")`는 기본 `test`에서 빠진다. `./gradlew perfTest`로만 실행하고 결과는 표준 출력으로 본다. CI에서도 돌지 않는다
 - CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
-- 현재 테스트 (12/17, FR-04 브랜치): 213개 전부 통과, JaCoCo 라인 커버리지 548/569 (약 96%)
+- 현재 테스트 (12/17, FR-03 브랜치): 270개 전부 통과, JaCoCo 라인 커버리지 637/658 (약 96.8%)
 
 ## 남은 것
 
@@ -66,6 +71,7 @@
 | 12/17 | `rewriteBatchedStatements`는 JDBC URL이 아니라 hikari `data-source-properties`에 | 한 곳에서 모든 프로필·테스트에 적용. 10만 행 적재 약 39초 → 약 4초 |
 | 12/17 | multipart 한도 50MB, 초과 413 | 기본 1MB로는 10만 행 CSV를 못 받는다 |
 | 12/17 | 성능 테스트는 `@Tag("perf")` + `perfTest` 태스크로 분리 | 약 5분 걸려서 `./gradlew test`·CI에 넣지 않는다 |
+| 12/17 | 트랜잭션 매니저를 `TenantFilterJpaTransactionManager`로 교체 (FR-03) | OSIV가 꺼져 있어 세션이 트랜잭션 시작 때 생긴다. 테넌트 필터를 켜는 지점을 한 곳으로 |
 
 ## 관련 파일 / 테이블
 
@@ -88,7 +94,8 @@
 - `ddl-auto: validate`라서 엔티티만 바꾸고 마이그레이션을 빠뜨리면 앱과 모든 통합 테스트가 시작 단계에서 실패한다. 이미 적용된 V 파일은 고치지 말고 새 버전을 추가한다
 - `com.datagate.study` 코드를 main에 섞으면 `study_member` 테이블이 없어 validate가 실패한다
 - `application-test.yml`의 JWT 키는 테스트 전용 고정값이다. local·prod에 복사하지 않는다
-- `common/` 아래(에러 응답, 보안 설정, `BaseTimeEntity`)는 모든 기능이 쓴다. 바꾸면 전체 테스트를 돌려 다른 기능 영향을 확인한다
+- `common/` 아래(에러 응답, 보안 설정, `BaseTimeEntity`, `tenant`)는 모든 기능이 쓴다. 바꾸면 전체 테스트를 돌려 다른 기능 영향을 확인한다
+- `PlatformTransactionManager` 빈을 새로 정의하지 않는다. 정의하면 `TenantFilterJpaTransactionManager`가 빠져 테넌트 필터가 꺼진다 (`TenantFilterTest.usesTenantFilterTransactionManager`가 잡는다)
 - `rewriteBatchedStatements` 설정을 지우거나 프로필에서 덮어쓰면 대량 적재가 약 10배 느려진다. `DataRowJdbcRepositoryTest.batchIsRewrittenToSingleStatement`가 잡는다
 - 업로드 한도(413)는 Tomcat이 검사해서 MockMvc로는 재현되지 않는다. 실제 서버(RANDOM_PORT) 테스트가 필요하다
 - 테스트에서 `@TestPropertySource`나 `properties`로 설정을 바꾸면 Spring 컨텍스트가 따로 뜬다(느려짐). 꼭 필요한 곳에만 쓴다 (현재: 업로드 서비스 batch-size 2, 업로드 한도 1KB, perf rewrite 끔)

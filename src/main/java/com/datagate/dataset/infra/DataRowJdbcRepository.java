@@ -13,7 +13,7 @@ import java.util.List;
  * 여러 행짜리 INSERT 한 문장으로 다시 써서 DB 왕복이 배치당 1번으로 준다.
  *
  * <p>테넌트 필터(Hibernate Filter)는 JPA 쿼리에만 걸리고 여기 SQL에는 걸리지 않는다.
- * 호출하는 서비스가 데이터셋의 테넌트를 먼저 확인한 뒤 datasetId를 넘긴다 (DatasetUploadService).
+ * 호출하는 서비스가 테넌트 필터를 거친 조회(DatasetService.getOwned)로 소유를 확인한 데이터셋의 id만 넘긴다 (FR-03).
  */
 @Repository
 public class DataRowJdbcRepository {

@@ -8,7 +8,6 @@ import com.datagate.dataset.domain.DatasetColumn;
 import com.datagate.dataset.domain.StdNameConverter;
 import com.datagate.dataset.infra.DataRowJdbcRepository;
 import com.datagate.dataset.infra.DataRowJdbcRepository.DataRowRecord;
-import com.datagate.dataset.infra.DatasetRepository;
 import jakarta.persistence.EntityManager;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
@@ -59,19 +58,19 @@ public class DatasetUploadService {
             .get();
     private static final char BOM = '﻿';
 
-    private final DatasetRepository datasetRepository;
+    private final DatasetService datasetService;
     private final DataRowJdbcRepository dataRowRepository;
     private final EntityManager em;
     private final JsonMapper jsonMapper;
     private final int batchSize;
 
-    public DatasetUploadService(DatasetRepository datasetRepository, DataRowJdbcRepository dataRowRepository,
+    public DatasetUploadService(DatasetService datasetService, DataRowJdbcRepository dataRowRepository,
                                 EntityManager em, JsonMapper jsonMapper,
                                 @Value("${datagate.upload.batch-size}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("datagate.upload.batch-size는 1 이상이어야 합니다.");
         }
-        this.datasetRepository = datasetRepository;
+        this.datasetService = datasetService;
         this.dataRowRepository = dataRowRepository;
         this.em = em;
         this.jsonMapper = jsonMapper;
@@ -79,14 +78,15 @@ public class DatasetUploadService {
     }
 
     /**
-     * @param tenantId 요청자의 테넌트 (토큰에서 꺼낸 값)
+     * 현재 테넌트(TenantContext)의 데이터셋에만 올릴 수 있다. 데이터셋 조회는 테넌트 필터를 거친다 ({@link DatasetService#getOwned}).
+     * data_row는 JdbcTemplate이라 필터가 걸리지 않으므로, 소유를 확인한 데이터셋의 id만 넘긴다.
+     *
      * @throws BusinessException 404 다른 테넌트이거나 없는 데이터셋, 409 DEPRECATED 데이터셋, 400 CSV 형식 오류
      */
     @Transactional
-    public DatasetUploadResult upload(Long tenantId, Long datasetId, CsvInput input) {
+    public DatasetUploadResult upload(Long datasetId, CsvInput input) {
         long start = System.nanoTime();
-        Dataset dataset = datasetRepository.findByIdAndTenantId(datasetId, tenantId)
-                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "NOT_FOUND", "데이터셋을 찾을 수 없습니다."));
+        Dataset dataset = datasetService.getOwned(datasetId);
         // 파일을 읽기 전에 확인한다. DEPRECATED면 409
         dataset.ensureLoadable();
 

@@ -1,6 +1,7 @@
 package com.datagate.member.domain;
 
 import com.datagate.common.common.BaseTimeEntity;
+import com.datagate.common.tenant.TenantFilters;
 import com.datagate.tenant.domain.Tenant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -14,20 +15,22 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import org.hibernate.annotations.Filter;
 
 import java.util.Locale;
 
 /**
  * 테넌트에 소속된 회원. 이메일은 같은 테넌트 안에서만 유일하다.
  *
- * <p>테넌트 소유 엔티티이므로 CLAUDE.md 규칙상 Hibernate Filter를 거쳐야 한다.
- * TenantFilter는 12/17(FR-03) 작업에서 적용한다. 그 전까지 Member를 조회하는 API는 만들지 않는다.
+ * <p>테넌트 소유 엔티티라 테넌트 필터(FR-03)를 건다. 로그인은 인증 전이라 TenantContext가 비어 필터가 꺼지므로
+ * tenantId 조건을 직접 건다 ({@code MemberRepository.findByTenantIdAndEmail}).
  */
 @Entity
 @Table(
         name = "member",
         uniqueConstraints = @UniqueConstraint(name = "uk_member_tenant_email", columnNames = {"tenant_id", "email"})
 )
+@Filter(name = TenantFilters.NAME, condition = TenantFilters.CONDITION)
 public class Member extends BaseTimeEntity {
 
     static final int EMAIL_MAX_LENGTH = 255;

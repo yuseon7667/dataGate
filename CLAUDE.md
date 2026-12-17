@@ -53,9 +53,11 @@ com.datagate
 - **표준용어**: 고객 데이터셋의 표준 컬럼명(DatasetColumn `std_name`)에 접미사 `_cd`(코드), `_nm`(이름), `_dt`(일시)를 적용한다. DataGate 자체 테이블은 Notion ERD의 컬럼명(`name`, `status`, `created_at` 등)을 따른다.
 - **상태 전이**: Dataset(DRAFT → PUBLISHED → DEPRECATED), ApiApplication(REQUESTED → APPROVED/REJECTED)은 도메인 메서드로만 바꾼다. setter로 상태를 바꾸지 않는다. 허용 안 된 전이는 예외.
 - **테넌트 격리**: 테넌트 소유 엔티티는 항상 Hibernate Filter를 거친다. 필터를 우회하는 쿼리를 새로 만들 때는 이유를 주석과 PR에 적는다.
+  필터가 안 걸리는 경로: `findById`/`getReferenceById`, 네이티브 쿼리, JdbcTemplate, 트랜잭션 밖 쿼리 메서드. 새 테넌트 엔티티에는 `@Filter(TenantFilters)`를 달고 리포지토리 타입에 `@Transactional(readOnly = true)`를 단다.
 - **동시성**: 승인처럼 경쟁이 생기는 엔티티는 `@Version` 낙관적 락. 작업 큐는 `SELECT ... FOR UPDATE SKIP LOCKED`.
 - **API 키**: SHA-256 해시만 저장. 원문은 발급 응답에서 1회만 노출하고 로그에도 남기지 않는다.
 - **트랜잭션**: 서비스 계층에 둔다. 조회는 `readOnly = true`.
+  예외: 테넌트 소유 엔티티의 리포지토리 타입에는 `@Transactional(readOnly = true)`를 단다. 쓰기 경계가 아니라 쿼리 메서드가 테넌트 필터를 거치게 하기 위한 것이다 (FR-03).
 - **N+1**: 목록 조회는 fetch join 또는 batch size로 처리하고, 쿼리 수를 테스트로 확인한다.
 - Flyway 마이그레이션은 이미 적용된 파일을 수정하지 않고 새 버전 파일을 추가한다.
 
@@ -78,7 +80,7 @@ com.datagate
 ## 세션 규칙 (기능별 분리)
 
 - 한 세션은 하나의 기능만 다룬다. 기능별 진행 상황은 `docs/handoff/<기능>.md`에 있다.
-  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`
+  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`, `tenant-isolation`
 - 세션을 시작하면 해당 handoff 문서를 먼저 읽고, 남은 작업부터 이어간다.
 - 다른 기능의 코드 수정이 필요해 보이면 직접 고치지 말고 먼저 알려 준다.
 - 세션을 마칠 때(또는 내가 요청할 때) 해당 handoff 문서를 최신 상태로 갱신한다.

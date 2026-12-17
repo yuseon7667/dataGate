@@ -4,6 +4,7 @@ import com.datagate.common.error.BusinessException;
 import com.datagate.common.error.DuplicateException;
 import com.datagate.common.error.ForbiddenException;
 import com.datagate.common.error.InvalidStateException;
+import com.datagate.common.tenant.TenantContext;
 import com.datagate.dataset.domain.Dataset;
 import com.datagate.dataset.infra.DatasetRepository;
 import com.datagate.tenant.domain.Tenant;
@@ -50,8 +51,8 @@ public class DatasetService {
      * @throws InvalidStateException 409 DRAFT가 아니거나 적재된 데이터가 없음
      */
     @Transactional
-    public Dataset publish(Long tenantId, Long datasetId) {
-        Dataset dataset = findOwned(tenantId, datasetId);
+    public Dataset publish(Long datasetId) {
+        Dataset dataset = getOwned(datasetId);
         dataset.publish();
         return dataset;
     }
@@ -63,18 +64,22 @@ public class DatasetService {
      * @throws InvalidStateException 409 PUBLISHED가 아님
      */
     @Transactional
-    public Dataset deprecate(Long tenantId, Long datasetId) {
-        Dataset dataset = findOwned(tenantId, datasetId);
+    public Dataset deprecate(Long datasetId) {
+        Dataset dataset = getOwned(datasetId);
         dataset.deprecate();
         return dataset;
     }
 
     /**
-     * 테넌트 필터(FR-03) 적용 전이라 tenantId 조건을 직접 건다. 필터가 생기면 필터 기반 조회로 바꿀지 검토한다.
-     * 다른 테넌트의 데이터셋은 존재를 숨기려고 403이 아니라 404로 응답한다.
+     * 현재 테넌트(TenantContext)의 데이터셋을 테넌트 필터(FR-03)로 찾는다. 호출하는 쪽 트랜잭션 안에서 부른다 (업로드 서비스도 사용).
+     * 다른 테넌트의 데이터셋과 없는 데이터셋을 같은 404로 응답해 존재를 숨긴다.
+     *
+     * @throws IllegalStateException TenantContext가 비어 있음. 필터가 꺼진 상태로 조회하지 않으려고 먼저 확인한다
+     * @throws BusinessException 404 다른 테넌트이거나 없는 데이터셋
      */
-    private Dataset findOwned(Long tenantId, Long datasetId) {
-        return datasetRepository.findByIdAndTenantId(datasetId, tenantId)
+    public Dataset getOwned(Long datasetId) {
+        TenantContext.require();
+        return datasetRepository.findVisibleById(datasetId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "NOT_FOUND", "데이터셋을 찾을 수 없습니다."));
     }
 }

@@ -2,9 +2,15 @@ package com.datagate.member.infra;
 
 import com.datagate.member.domain.Member;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
+/**
+ * 테넌트 필터(FR-03)는 트랜잭션이 시작되거나 참여할 때 켜진다. 인터페이스에 선언한 쿼리 메서드는 Spring Data가
+ * 트랜잭션을 걸지 않아 서비스 트랜잭션 밖에서 부르면 필터가 꺼진 채 실행되므로, 타입에 readOnly 트랜잭션을 건다.
+ */
+@Transactional(readOnly = true)
 public interface MemberRepository extends JpaRepository<Member, Long> {
 
     /**

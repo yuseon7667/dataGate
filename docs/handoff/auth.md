@@ -1,6 +1,6 @@
 # 인증: 회원가입·로그인 (FR-01)
 
-- 기준일: 2026-12-11 (main `23e0e5a`)
+- 기준일: 2026-12-17 (FR-03 반영: TenantContextFilter·로그인과 테넌트 필터, PR [#22](https://github.com/yuseon7667/dataGate/pull/22))
 - 관련 PR: [#14](https://github.com/yuseon7667/dataGate/pull/14) V1 스키마(tenant·member), [#15](https://github.com/yuseon7667/dataGate/pull/15) 회원가입·로그인 API
 - 이슈: [#1](https://github.com/yuseon7667/dataGate/issues/1) [FR-01] 회원가입·로그인 — **완료로 닫음**
 - 일정: 1주차 12/8 ~ 12/10
@@ -45,6 +45,10 @@
 - 회원이 없을 때도 가짜 해시로 비교해 응답 시간 차이를 줄인다
 - `SignupRequest`, `LoginRequest`의 `toString()`은 비밀번호를 가린다
 - 열린 경로: health, Swagger, POST signup/login, `/error`. 나머지는 인증 필요 (없거나 위조된 토큰은 401)
+- 12/17 (FR-03): Bearer 인증 뒤 `TenantContextFilter`가 `tenantId` 클레임으로 TenantContext를 채운다. 클레임이 없는 토큰은 401 `AUTHENTICATION_FAILED`
+  - 가입·로그인은 인증 전이라 TenantContext가 비어 있고 테넌트 필터가 꺼진다
+  - 로그인의 `findByTenantIdAndEmail`은 tenantId 조건을 직접 건다
+  - 같은 이메일이 두 테넌트에 있어도 각자 자기 테넌트 토큰을 받는 것을 확인 (`TenantIsolationIntegrationTest`)
 
 ### 테스트
 - `AuthControllerTest` 15개, `JwtTokenProviderTest` 5개, `TenantTest` 20개, `MemberTest` 10개, `MemberRepositoryTest` 8개
@@ -85,6 +89,8 @@
 ## 주의사항
 
 - 테넌트는 항상 토큰 claim(`JwtConfig.TENANT_ID_CLAIM`)에서 꺼낸다. 요청 본문이나 경로로 tenantId를 받는 API를 만들지 않는다
+  - FR-03 이후 기존 데이터를 다루는 서비스는 `TenantContext`(같은 클레임에서 채워짐)를 쓴다
+- 로그인 경로는 테넌트 필터가 꺼진 상태로 실행된다. 로그인에서 Member를 찾는 쿼리는 tenantId 조건을 직접 걸어야 한다. 조건을 빼면 다른 테넌트의 같은 이메일이 섞인다
 - 로그인 실패는 이유와 상관없이 같은 401 메시지·같은 흐름이어야 한다. 실패 이유별로 메시지나 조기 return을 추가하면 가입 여부가 드러난다 (가짜 해시 비교도 지우지 않는다)
 - email·tenant code는 소문자로 정규화해서 저장한다. 조회할 때도 정규화된 값으로 찾아야 한다
 - 비밀번호를 담는 DTO를 새로 만들면 `toString()`에서 비밀번호를 가린다. 로그에 비밀번호·토큰·서명 키를 남기지 않는다

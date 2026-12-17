@@ -2,6 +2,7 @@ package com.datagate.dataset.domain;
 
 import com.datagate.common.common.BaseTimeEntity;
 import com.datagate.common.error.InvalidStateException;
+import com.datagate.common.tenant.TenantFilters;
 import com.datagate.tenant.domain.Tenant;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -19,6 +20,7 @@ import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+import org.hibernate.annotations.Filter;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,9 +29,8 @@ import java.util.List;
 /**
  * 테넌트가 등록한 데이터셋. 이름은 같은 테넌트 안에서만 유일하다 (대소문자 무시, DB collation 기준).
  *
- * <p>테넌트 소유 엔티티이므로 CLAUDE.md 규칙상 Hibernate Filter를 거쳐야 한다.
- * TenantFilter는 FR-03에서 적용한다. 그 전까지 Dataset을 조회하는 곳은 tenantId 조건을 직접 건다
- * ({@code DatasetRepository.findByIdAndTenantId}, CSV 업로드).
+ * <p>테넌트 소유 엔티티라 테넌트 필터(FR-03)를 건다. JPQL·파생 쿼리는 현재 테넌트(TenantContext)의 데이터셋만 본다.
+ * findById(em.find)에는 필터가 걸리지 않으므로 단건 조회는 {@code DatasetRepository.findVisibleById}를 쓴다.
  *
  * <p>datasetVersion은 업무상 버전(데이터 교체 시 증가), lockVersion은 JPA 낙관적 락용이다. 둘을 섞지 않는다.
  */
@@ -38,6 +39,7 @@ import java.util.List;
         name = "dataset",
         uniqueConstraints = @UniqueConstraint(name = "uk_dataset_tenant_name", columnNames = {"tenant_id", "name"})
 )
+@Filter(name = TenantFilters.NAME, condition = TenantFilters.CONDITION)
 public class Dataset extends BaseTimeEntity {
 
     public static final int NAME_MAX_LENGTH = 200;

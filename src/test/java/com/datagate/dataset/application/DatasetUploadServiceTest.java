@@ -2,6 +2,7 @@ package com.datagate.dataset.application;
 
 import com.datagate.TestcontainersConfiguration;
 import com.datagate.common.error.BusinessException;
+import com.datagate.common.tenant.TenantContext;
 import com.datagate.dataset.domain.ColumnDataType;
 import com.datagate.dataset.domain.Dataset;
 import com.datagate.dataset.infra.DatasetRepository;
@@ -165,7 +166,7 @@ class DatasetUploadServiceTest {
             return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
         };
 
-        assertThatThrownBy(() -> uploadService.upload(tenant.getId(), dataset.getId(), changing))
+        assertThatThrownBy(() -> uploadAs(tenant.getId(), dataset.getId(), changing))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(rowNos()).containsExactly(1L, 2L, 3L);
@@ -189,7 +190,7 @@ class DatasetUploadServiceTest {
     void rejectsNonUtf8() {
         byte[] eucKr = "기관명\n서울\n".getBytes(Charset.forName("EUC-KR"));
 
-        assertThatThrownBy(() -> uploadService.upload(tenant.getId(), dataset.getId(), () -> new ByteArrayInputStream(eucKr)))
+        assertThatThrownBy(() -> uploadAs(tenant.getId(), dataset.getId(), () -> new ByteArrayInputStream(eucKr)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("UTF-8");
     }
@@ -222,11 +223,21 @@ class DatasetUploadServiceTest {
     @DisplayName("다른 테넌트의 데이터셋이거나 없는 데이터셋이면 404")
     void notFound() {
         for (Long[] ids : new Long[][]{{otherTenant.getId(), dataset.getId()}, {tenant.getId(), 999_999L}}) {
-            assertThatThrownBy(() -> uploadService.upload(ids[0], ids[1], input(CSV)))
+            assertThatThrownBy(() -> uploadAs(ids[0], ids[1], input(CSV)))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
         }
         assertThat(columnCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("TenantContext가 비어 있으면 필터가 꺼진 상태로 조회하지 않고 실패한다 (FR-03)")
+    void requiresTenantContext() {
+        assertThatThrownBy(() -> uploadService.upload(dataset.getId(), input(CSV)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TenantContext");
+        assertThat(columnCount()).isZero();
+        assertThat(rowNos()).isEmpty();
     }
 
     // ---------- 상태별 업로드 (FR-05) ----------
@@ -235,7 +246,7 @@ class DatasetUploadServiceTest {
     @DisplayName("공개된 데이터셋에 다시 올리면 데이터를 바꾸고 업무 버전을 올리며, 상태는 PUBLISHED 그대로다")
     void reuploadPublished() {
         upload(CSV);
-        datasetService.publish(tenant.getId(), dataset.getId());
+        TenantContext.runAs(tenant.getId(), () -> datasetService.publish(dataset.getId()));
 
         DatasetUploadResult result = upload("id\n1\n");
 
@@ -249,8 +260,8 @@ class DatasetUploadServiceTest {
     @DisplayName("폐기된 데이터셋에 올리면 409(INVALID_STATE)이고 기존 데이터는 그대로다")
     void uploadDeprecatedRejected() {
         upload(CSV);
-        datasetService.publish(tenant.getId(), dataset.getId());
-        datasetService.deprecate(tenant.getId(), dataset.getId());
+        TenantContext.runAs(tenant.getId(), () -> datasetService.publish(dataset.getId()));
+        TenantContext.runAs(tenant.getId(), () -> datasetService.deprecate(dataset.getId()));
 
         assertThatThrownBy(() -> upload("id\n1\n"))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
@@ -266,7 +277,12 @@ class DatasetUploadServiceTest {
     // ---------- helpers ----------
 
     private DatasetUploadResult upload(String csv) {
-        return uploadService.upload(tenant.getId(), dataset.getId(), input(csv));
+        return uploadAs(tenant.getId(), dataset.getId(), input(csv));
+    }
+
+    /** 컨트롤러 요청처럼 TenantContext를 채우고 부른다 (FR-03). */
+    private DatasetUploadResult uploadAs(Long tenantId, Long datasetId, CsvInput input) {
+        return TenantContext.callAs(tenantId, () -> uploadService.upload(datasetId, input));
     }
 
     private void assertInvalid(String csv, String messagePart) {

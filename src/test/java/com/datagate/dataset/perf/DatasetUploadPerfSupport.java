@@ -1,8 +1,10 @@
 package com.datagate.dataset.perf;
 
 import com.datagate.TestcontainersConfiguration;
+import com.datagate.common.tenant.TenantContext;
 import com.datagate.dataset.application.CsvInput;
 import com.datagate.dataset.application.DatasetUploadResult;
+import com.datagate.dataset.application.DatasetService;
 import com.datagate.dataset.application.DatasetUploadService;
 import com.datagate.dataset.domain.Dataset;
 import com.datagate.dataset.infra.DataRowJdbcRepository;
@@ -51,6 +53,9 @@ abstract class DatasetUploadPerfSupport {
 
     @Autowired
     DatasetRepository datasetRepository;
+
+    @Autowired
+    DatasetService datasetService;
 
     @Autowired
     TenantRepository tenantRepository;
@@ -111,10 +116,11 @@ abstract class DatasetUploadPerfSupport {
     private DatasetUploadResult upload(Path csv, int batchSize, String name) {
         Dataset dataset = datasetRepository.save(new Dataset(tenant, name));
         DatasetUploadService service = new DatasetUploadService(
-                datasetRepository, new DataRowJdbcRepository(jdbcTemplate), em, jsonMapper, batchSize);
+                datasetService, new DataRowJdbcRepository(jdbcTemplate), em, jsonMapper, batchSize);
         CsvInput input = () -> Files.newInputStream(csv);
-        return new TransactionTemplate(transactionManager)
-                .execute(status -> service.upload(tenant.getId(), dataset.getId(), input));
+        // 트랜잭션 시작 전에 TenantContext를 채워야 테넌트 필터가 켜진다 (FR-03)
+        return TenantContext.callAs(tenant.getId(), () -> new TransactionTemplate(transactionManager)
+                .execute(status -> service.upload(dataset.getId(), input)));
     }
 
     /** 대여소 형태의 8컬럼 CSV. 타입 판단이 모든 타입을 거치도록 문자열·코드·정수·소수·날짜·불리언을 섞는다. */
