@@ -5,6 +5,10 @@
 - 이슈: [#1](https://github.com/yuseon7667/dataGate/issues/1) [FR-01] 회원가입·로그인 — **완료로 닫음**
 - 일정: 1주차 12/8 ~ 12/10
 
+## 목표
+
+회원가입으로 테넌트와 OWNER를 함께 만들고, 로그인하면 JWT를 발급한다. 이후 모든 API는 토큰의 `sub`(memberId)·`tenantId`·`role`만 믿고 동작한다. 로그인 실패 응답으로 가입 여부를 추측할 수 없어야 한다.
+
 ## 완료된 것
 
 ### 스키마 (V1, V2)
@@ -64,8 +68,9 @@
 | 12/9 | 로그인 실패는 같은 401, 가짜 해시 비교 | 가입 여부 추측 방지 |
 | 12/9 | JWT 만료 여유 시간 0초, Clock 주입 | 만료 경계값을 테스트로 정확히 확인하려고 |
 
-## 관련 파일
+## 관련 파일 / 테이블
 
+- 테이블: `tenant`, `member`
 - `src/main/resources/db/migration/V1__create_tenant_and_member.sql`, `V2__add_tenant_code.sql`
 - `src/main/java/com/datagate/tenant/domain/` (`Tenant`, `TenantPlan`, `TenantStatus`)
 - `src/main/java/com/datagate/tenant/infra/TenantRepository.java`
@@ -76,3 +81,12 @@
 - `src/main/java/com/datagate/common/config/JwtConfig.java`, `JwtProperties.java`, `SecurityConfig.java`
 - `src/main/java/com/datagate/common/error/AuthenticationFailedException.java`, `DuplicateException.java`
 - 테스트: `auth/api/AuthControllerTest`, `auth/application/JwtTokenProviderTest`, `tenant/domain/TenantTest`, `member/domain/MemberTest`, `member/infra/MemberRepositoryTest`
+
+## 주의사항
+
+- 테넌트는 항상 토큰 claim(`JwtConfig.TENANT_ID_CLAIM`)에서 꺼낸다. 요청 본문이나 경로로 tenantId를 받는 API를 만들지 않는다
+- 로그인 실패는 이유와 상관없이 같은 401 메시지·같은 흐름이어야 한다. 실패 이유별로 메시지나 조기 return을 추가하면 가입 여부가 드러난다 (가짜 해시 비교도 지우지 않는다)
+- email·tenant code는 소문자로 정규화해서 저장한다. 조회할 때도 정규화된 값으로 찾아야 한다
+- 비밀번호를 담는 DTO를 새로 만들면 `toString()`에서 비밀번호를 가린다. 로그에 비밀번호·토큰·서명 키를 남기지 않는다
+- JWT 만료 여유 시간이 0초이고 `Clock`을 주입받는다. 시간 관련 테스트는 `Clock`을 고정해서 쓴다
+- 비활성화된 회원·테넌트의 토큰은 만료 전까지 유효하다 (알려진 한계, "남은 것" 참고)

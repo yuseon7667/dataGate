@@ -18,21 +18,25 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 데이터셋 생성 API (FR-04). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
+ * 데이터셋 생성·CSV 업로드 API (FR-04). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
  * 각 테스트는 @Transactional로 끝나면 롤백된다.
  */
 @SpringBootTest
@@ -142,7 +146,92 @@ class DatasetControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    // ---------- CSV 업로드 ----------
+
+    @ParameterizedTest(name = "{0}은 CSV를 올릴 수 있다")
+    @EnumSource(value = MemberRole.class, names = {"OWNER", "ADMIN"})
+    @DisplayName("OWNER와 ADMIN이 CSV를 올리면 200과 컬럼·행 수를 돌려준다")
+    void upload(MemberRole role) throws Exception {
+        Long datasetId = createdDatasetId("업로드");
+
+        upload(tokens.get(role), datasetId, csvFile("기관명,reg_date\n서울,2026-12-17\n부산,2026-12-18\n"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.datasetId").value(datasetId))
+                .andExpect(jsonPath("$.datasetVersion").value(1))
+                .andExpect(jsonPath("$.rowCount").value(2))
+                .andExpect(jsonPath("$.columns[0].sourceName").value("기관명"))
+                .andExpect(jsonPath("$.columns[0].stdName").value("col_1_nm"))
+                .andExpect(jsonPath("$.columns[1].stdName").value("reg_dt"))
+                .andExpect(jsonPath("$.columns[1].dataType").value("DATE"))
+                .andExpect(jsonPath("$.elapsedMs").isNumber());
+    }
+
+    @Test
+    @DisplayName("VIEWER가 CSV를 올리면 403")
+    void uploadViewerForbidden() throws Exception {
+        Long datasetId = createdDatasetId("업로드");
+
+        upload(tokens.get(MemberRole.VIEWER), datasetId, csvFile("a\n1\n"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("토큰 없이 CSV를 올리면 401")
+    void uploadUnauthorized() throws Exception {
+        Long datasetId = createdDatasetId("업로드");
+
+        mockMvc.perform(multipart("/api/datasets/{id}/upload", datasetId).file(csvFile("a\n1\n")))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("다른 테넌트의 데이터셋에 올리면 존재를 숨기려고 404")
+    void uploadOtherTenantNotFound() throws Exception {
+        Long datasetId = createdDatasetId("업로드");
+        signup("globex", "owner@globex.io");
+
+        upload(login("globex", "owner@globex.io"), datasetId, csvFile("a\n1\n"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("빈 파일, file 파트 누락, 형식 오류 CSV는 400")
+    void uploadBadRequest() throws Exception {
+        String owner = tokens.get(MemberRole.OWNER);
+        Long datasetId = createdDatasetId("업로드");
+
+        upload(owner, datasetId, csvFile(""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CSV"));
+        mockMvc.perform(multipart("/api/datasets/{id}/upload", datasetId).header("Authorization", "Bearer " + owner))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        upload(owner, datasetId, csvFile("a,b\n1\n"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CSV"))
+                .andExpect(jsonPath("$.message").value(containsString("1번째 데이터 행")));
+    }
+
     // ---------- helpers ----------
+
+    private Long createdDatasetId(String name) throws Exception {
+        String response = createDataset(tokens.get(MemberRole.OWNER), name)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$.datasetId")).longValue();
+    }
+
+    private ResultActions upload(String token, Long datasetId, MockMultipartFile file) throws Exception {
+        return mockMvc.perform(multipart("/api/datasets/{id}/upload", datasetId)
+                .file(file)
+                .header("Authorization", "Bearer " + token));
+    }
+
+    private static MockMultipartFile csvFile(String content) {
+        return new MockMultipartFile("file", "data.csv", "text/csv", content.getBytes(StandardCharsets.UTF_8));
+    }
 
     private void signup(String tenantCode, String email) throws Exception {
         String body = """

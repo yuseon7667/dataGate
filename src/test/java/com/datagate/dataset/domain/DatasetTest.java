@@ -70,4 +70,41 @@ class DatasetTest {
         dataset.clearColumns();
         assertThat(dataset.getColumns()).isEmpty();
     }
+
+    @Test
+    @DisplayName("첫 적재는 행 수만 기록하고 업무 버전은 1 그대로다")
+    void firstLoadKeepsVersion() {
+        Dataset dataset = new Dataset(tenant, "이름");
+
+        dataset.completeLoad(1);
+
+        assertThat(dataset.getRowCount()).isEqualTo(1);
+        assertThat(dataset.getDatasetVersion()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("이미 적재된 데이터를 바꾸면 행 수를 새 값으로 바꾸고 업무 버전을 1 올린다")
+    void reloadIncrementsVersion() {
+        Dataset dataset = new Dataset(tenant, "이름");
+        dataset.completeLoad(100_000);
+
+        dataset.completeLoad(3);
+        assertThat(dataset.getRowCount()).isEqualTo(3);
+        assertThat(dataset.getDatasetVersion()).isEqualTo(2);
+
+        dataset.completeLoad(3);
+        assertThat(dataset.getDatasetVersion()).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    @DisplayName("0행 이하 적재는 거부하고 상태를 바꾸지 않는다")
+    void zeroRowsRejected(long rows) {
+        Dataset dataset = new Dataset(tenant, "이름");
+        dataset.completeLoad(5);
+
+        assertThatThrownBy(() -> dataset.completeLoad(rows)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(dataset.getRowCount()).isEqualTo(5);
+        assertThat(dataset.getDatasetVersion()).isEqualTo(1);
+    }
 }

@@ -22,6 +22,7 @@ ext {
     querydslVersion = '7.8'          // OpenFeign 포크 (io.github.openfeign.querydsl)
     springdocVersion = '3.2.1'
     p6spyStarterVersion = '2.1.0'
+    commonsCsvVersion = '1.14.1'     // Spring Boot 4.2 의존성 관리에 없어 직접 지정
 }
 
 dependencies {
@@ -50,6 +51,9 @@ dependencies {
     // API 문서
     implementation "org.springdoc:springdoc-openapi-starter-webmvc-ui:${springdocVersion}"
 
+    // CSV 파싱 (FR-04 업로드): 따옴표 안 쉼표·줄바꿈 처리, 한 줄씩 스트리밍
+    implementation "org.apache.commons:commons-csv:${commonsCsvVersion}"
+
     // SQL 로그 (local 프로필에서만 켬)
     implementation "com.github.gavlyukovskiy:p6spy-spring-boot-starter:${p6spyStarterVersion}"
 
@@ -64,8 +68,25 @@ dependencies {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    // 성능 측정 테스트(@Tag("perf"))는 오래 걸려서 기본 테스트에서 뺀다. ./gradlew perfTest 로 따로 실행한다
+    useJUnitPlatform {
+        excludeTags 'perf'
+    }
     finalizedBy tasks.named('jacocoTestReport')
+}
+
+tasks.register('perfTest', Test) {
+    description = '성능 측정 테스트(@Tag("perf"))만 실행한다. 결과는 표준 출력으로 본다'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'perf'
+    }
+    testLogging {
+        showStandardStreams = true
+    }
+    outputs.upToDateWhen { false }
 }
 
 tasks.named('jacocoTestReport') {
