@@ -1,9 +1,9 @@
-# 데이터셋 (FR-04 완료, FR-05 구현 완료·커밋 전)
+# 데이터셋 (FR-04·FR-05 완료, 목록·N+1은 FR-03 이후)
 
-- 기준일: 2026-12-17 (브랜치 `feat/fr-05-dataset-status`, main `f417135` 기준)
-- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드 — 둘 다 머지됨. FR-05 PR은 아직 안 올림
-- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 닫힘. [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 데이터셋 상태 전이 — **열려 있음**, PR 머지 후 닫는다
-- 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)를 12/17에 했다. 목록·N+1(12/14~15)이 밀려 있다
+- 기준일: 2026-12-17 (main `a295cf6` 기준)
+- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이 — 모두 머지됨
+- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04], [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 닫힘
+- 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)도 12/17에 했다. 목록·N+1(12/14~15)은 FR-03 테넌트 필터 뒤로 미뤘다 (아래 결정사항)
 
 ## 목표
 
@@ -76,12 +76,11 @@
 
 ## 남은 것
 
-- [ ] **FR-05 커밋·PR** (`FR-05 데이터셋 상태 전이`) → 머지 후 이슈 #5 닫기
 - [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
-- [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)**
+- [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)** — FR-03 테넌트 필터 적용 후 진행
   - `default_batch_fetch_size: 100`이 전역으로 켜져 있어 그대로는 N+1이 안 보인다. 재현할 때 잠깐 끄고 전후 쿼리 수를 측정
-  - 목록 API가 테넌트 필터보다 먼저다. tenantId 조건을 직접 걸고 주석·PR에 이유를 쓰거나, 필터를 앞당길지 정한다
+  - 12/17 결정으로 필터(FR-03)를 먼저 만든다. 목록 쿼리는 tenantId 조건을 직접 걸지 않고 필터 기반으로 작성한다
 - [ ] 단건 조회 API: 테넌트 필터(FR-03) 이후
 - [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
 - [ ] 테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토
@@ -114,6 +113,7 @@
 | 12/17 | 업로드는 DRAFT·PUBLISHED 허용, DEPRECATED 거부. PUBLISHED 재업로드는 상태 유지 + 업무 버전 +1 | "데이터 교체 시 업무 버전 증가"는 공개 데이터 교체에서 의미가 있다 |
 | 12/17 | 상태 위반은 새 `InvalidStateException`(409 `INVALID_STATE`, common/error) | IllegalStateException 일괄 409는 프레임워크 예외까지 409가 된다. FR-06에서 재사용 (common 추가는 승인받음) |
 | 12/17 | API는 `POST /{id}/publish`, `/deprecate` 동작별 엔드포인트 | 도메인 메서드와 1:1. 범용 `PATCH {status}`는 임의 전이 요청을 받게 된다 |
+| 12/17 | 목록 API·N+1(NFR-02)보다 테넌트 필터(FR-03)를 먼저 한다 (일정 순서 변경) | 목록을 처음부터 필터 기반으로 만들어 필터 우회 쿼리를 늘리지 않는다. FR-06 api_application도 필터가 필요. 12/16(Testcontainers)이 이미 끝나 있어 실제 지연은 약 2일, 12/31 버퍼로 흡수 |
 
 ## 관련 파일 / 테이블
 
