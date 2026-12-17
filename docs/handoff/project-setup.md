@@ -54,7 +54,7 @@
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
   - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
-- [ ] GitHub에 머지된 원격 브랜치 10개가 남아 있다 (12/17 기준): `chore/project-structure`, `chore/handoff-docs`, `chore/handoff-dataset-fr05`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-03-tenant-isolation`, `feat/fr-04-dataset`, `feat/fr-04-csv-upload`, `feat/fr-05-dataset-status`. 정리 여부는 미정
+- [x] 머지된 원격 브랜치 정리 (12/17): 11개 삭제. 머지된 PR의 head와 브랜치 끝이 같은지 확인한 뒤 지웠다. `feat/fr-04-csv-upload`의 머지 후 커밋(handoff 메모)은 ai-log로 옮기고 지움
 
 ## 결정사항
 
