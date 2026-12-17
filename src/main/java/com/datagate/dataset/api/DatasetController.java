@@ -4,6 +4,7 @@ import com.datagate.common.config.JwtConfig;
 import com.datagate.common.error.BusinessException;
 import com.datagate.dataset.api.dto.DatasetCreateRequest;
 import com.datagate.dataset.api.dto.DatasetCreateResponse;
+import com.datagate.dataset.api.dto.DatasetListResponse;
 import com.datagate.dataset.api.dto.DatasetStatusResponse;
 import com.datagate.dataset.api.dto.DatasetUploadResponse;
 import com.datagate.dataset.application.DatasetService;
@@ -13,19 +14,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 데이터셋 관리 (FR-04 생성·업로드, FR-05 상태 전이). 목록·단건 조회는 테넌트 필터(FR-03) 적용 후에 추가한다.
+ * 데이터셋 관리 (FR-04 생성·업로드, FR-05 상태 전이, NFR-02 목록).
  *
- * <p>생성은 새 데이터셋을 토큰의 테넌트에 넣어야 하므로 tenantId를 넘긴다. 기존 데이터셋 작업(업로드·공개·폐기)은
+ * <p>생성은 새 데이터셋을 토큰의 테넌트에 넣어야 하므로 tenantId를 넘긴다. 기존 데이터셋 작업(목록·업로드·공개·폐기)은
  * TenantContext(FR-03)와 테넌트 필터로 요청자 테넌트의 데이터셋만 찾으므로 tenantId를 넘기지 않는다.
  */
 @RestController
@@ -46,6 +49,17 @@ public class DatasetController {
     public DatasetCreateResponse create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody DatasetCreateRequest request) {
         Long tenantId = jwt.<Number>getClaim(JwtConfig.TENANT_ID_CLAIM).longValue();
         return DatasetCreateResponse.from(datasetService.create(tenantId, request.name()));
+    }
+
+    /**
+     * 요청자 테넌트의 데이터셋 목록 (NFR-02). 조회라 VIEWER도 허용한다. 정렬은 최근 생성 순으로 고정하고 sort 파라미터는 받지 않는다.
+     * page는 0부터, size는 1~100 (범위 밖은 400).
+     */
+    @GetMapping
+    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'VIEWER')")
+    public DatasetListResponse list(@RequestParam(defaultValue = "0") int page,
+                                    @RequestParam(defaultValue = "20") int size) {
+        return DatasetListResponse.from(datasetService.list(page, size));
     }
 
     /**
