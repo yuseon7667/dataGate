@@ -1,6 +1,7 @@
 package com.datagate.common.error;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -9,6 +10,9 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -53,5 +57,25 @@ public class GlobalExceptionHandler {
     ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException e) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ErrorResponse("DUPLICATE", "이미 존재하는 값입니다."));
+    }
+
+    /** 같은 엔티티를 동시에 수정해 @Version 검사에 걸린 경우 (예: 같은 데이터셋에 동시 업로드). */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<ErrorResponse> handleOptimisticLock(OptimisticLockingFailureException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ErrorResponse("CONFLICT", "다른 요청이 먼저 변경했습니다. 다시 시도해 주세요."));
+    }
+
+    /** spring.servlet.multipart 한도 초과. 서블릿 컨테이너가 검사하므로 MockMvc에서는 재현되지 않는다. */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                .body(new ErrorResponse("FILE_TOO_LARGE", "업로드 파일이 허용 크기를 넘었습니다."));
+    }
+
+    /** multipart 요청이 아니거나 file 파트가 없는 경우. */
+    @ExceptionHandler({MultipartException.class, MissingServletRequestPartException.class})
+    ResponseEntity<ErrorResponse> handleMultipart(Exception e) {
+        return ResponseEntity.badRequest().body(new ErrorResponse("INVALID_INPUT", "업로드 파일(file)이 필요합니다."));
     }
 }
