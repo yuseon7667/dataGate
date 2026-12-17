@@ -1,6 +1,6 @@
 # 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
 
-- 기준일: 2026-12-11 (main `23e0e5a`)
+- 기준일: 2026-12-17 (브랜치 `feat/fr-04-csv-upload`. 12/17 항목은 FR-04 PR이 머지되면 main에 들어간다)
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
@@ -12,22 +12,34 @@
 
 - Spring Boot 4.2 / Java 21 / Gradle 프로젝트 초기 세팅
   - 의존성: webmvc, security, oauth2-resource-server, validation, actuator, data-jpa, flyway(+mysql), QueryDSL 7.8(OpenFeign 포크), data-redis, springdoc 3.2.1, p6spy starter 2.1.0, Testcontainers(MySQL), JaCoCo
+  - 12/17 추가: Apache Commons CSV 1.14.1 (FR-04 CSV 업로드). Boot 4.2 의존성 관리에 없어 `ext.commonsCsvVersion`으로 버전 직접 지정
 - 도메인 패키지 구조: `tenant / member / auth / dataset / application / apikey / openapi / export / common`
   - 각 도메인은 `domain / application / api / infra`로 나눈다
 - 프로필 분리
   - `application.yml`: 공통. `spring.profiles.default: local`, `open-in-view: false`, `ddl-auto: validate`, `default_batch_fetch_size: 100`
+    - 12/17 추가 (FR-04)
+      - `spring.datasource.hikari.data-source-properties.rewriteBatchedStatements: true`: MySQL 드라이버가 batchUpdate를 여러 행짜리 INSERT 한 문장으로 묶는다. URL이 아니라 여기 둬서 local·prod·Testcontainers 모두 적용
+      - `spring.servlet.multipart.max-file-size` / `max-request-size: 50MB` (기본 1MB)
+      - `datagate.upload.batch-size: 1000` (data_row 배치 크기)
   - `application-local.yml`: docker compose의 MySQL·Redis, 접속 정보와 `JWT_SECRET`은 환경변수(.env), p6spy 로그 켬
   - `application-prod.yml`: 모든 접속 정보를 환경변수로만 받음. 실제 값 없음
   - `src/test/resources/application-test.yml`: DB·Redis는 Testcontainers가 주입, 테스트 전용 고정 JWT 키
 - `./gradlew bootRun` 때 `build.gradle`이 `.env` 값을 환경변수로 넣는다 (이미 있는 OS 환경변수가 우선). `.env.example`에는 변수 이름만 둔다 (`.env`는 Git 제외)
-- Flyway: `db/migration` (현재 V1~V3)
+- Flyway: `db/migration` (현재 V1~V4. V4 `data_row`는 FR-04 브랜치)
 - 공통 엔티티: `BaseTimeEntity`(created_at·updated_at), `JpaAuditingConfig`
 - 공통 에러 응답: `{code, message}` 형식 (`common/error/`)
   - 400 `INVALID_INPUT`, 401 `AUTHENTICATION_FAILED`, 403 `FORBIDDEN`, 409 `DUPLICATE`
+  - 12/17 `GlobalExceptionHandler`에 추가 (FR-04)
+    - 409 `CONFLICT`: `OptimisticLockingFailureException` (@Version 충돌)
+    - 413 `FILE_TOO_LARGE`: `MaxUploadSizeExceededException`
+    - 400 `INVALID_INPUT`: `MultipartException`, `MissingServletRequestPartException` (multipart가 아니거나 file 파트 누락)
+  - 기능별 코드는 `BusinessException(status, code, message)`로 만든다 (예: dataset의 404 `NOT_FOUND`, 400 `INVALID_CSV`). 핸들러를 늘리지 않아도 된다
 - 테스트 기반: `TestcontainersConfiguration`(MySQL 8.4, Redis 7, `@ServiceConnection`)
   - 통합 테스트는 `@SpringBootTest` + `@Transactional` 롤백
+  - 예외 (12/17): 실제 커밋·롤백을 봐야 하는 테스트(`DatasetUploadServiceTest`)와 실제 서버 테스트(`DatasetUploadSizeLimitTest`, RANDOM_PORT)는 @Transactional 없이 `@AfterEach`에서 직접 지운다
+- 성능 측정 테스트 (12/17): `@Tag("perf")`는 기본 `test`에서 빠진다. `./gradlew perfTest`로만 실행하고 결과는 표준 출력으로 본다. CI에서도 돌지 않는다
 - CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
-- 현재 테스트: 137개 전부 통과, JaCoCo 라인 커버리지 320/332 (약 96%)
+- 현재 테스트 (12/17, FR-04 브랜치): 213개 전부 통과, JaCoCo 라인 커버리지 548/569 (약 96%)
 
 ## 남은 것
 
@@ -36,6 +48,7 @@
 - [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
+  - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size` 기본값을 정하고 README 측정 수치를 고친다 (dataset 문서의 "배치 크기 기본값 결정")
 - [ ] GitHub에 머지된 원격 브랜치 5개가 남아 있다: `chore/project-structure`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-04-dataset`. 정리 여부는 미정
 
 ## 결정사항
@@ -49,6 +62,10 @@
 | 12/8 | 통합 테스트는 `@DataJpaTest` 대신 `@SpringBootTest` + `@Transactional` | 새 의존성을 추가하지 않으려고 |
 | 12/9 | CI는 DB 비밀값 없이 Testcontainers로 돌린다. 테스트 JWT 키는 테스트 yml에 고정값 | GitHub Secrets 없이도 PR마다 테스트가 돈다 |
 | - | PR은 CI가 초록색이 된 뒤 Squash and merge | #14가 CI 전에 머지된 일이 있었다 |
+| 12/17 | Commons CSV 1.14.1 추가 | FR-04 CSV 파싱. 따옴표 안 쉼표·줄바꿈 처리, 스트리밍. 사용자 승인 |
+| 12/17 | `rewriteBatchedStatements`는 JDBC URL이 아니라 hikari `data-source-properties`에 | 한 곳에서 모든 프로필·테스트에 적용. 10만 행 적재 약 39초 → 약 4초 |
+| 12/17 | multipart 한도 50MB, 초과 413 | 기본 1MB로는 10만 행 CSV를 못 받는다 |
+| 12/17 | 성능 테스트는 `@Tag("perf")` + `perfTest` 태스크로 분리 | 약 5분 걸려서 `./gradlew test`·CI에 넣지 않는다 |
 
 ## 관련 파일 / 테이블
 
@@ -72,3 +89,7 @@
 - `com.datagate.study` 코드를 main에 섞으면 `study_member` 테이블이 없어 validate가 실패한다
 - `application-test.yml`의 JWT 키는 테스트 전용 고정값이다. local·prod에 복사하지 않는다
 - `common/` 아래(에러 응답, 보안 설정, `BaseTimeEntity`)는 모든 기능이 쓴다. 바꾸면 전체 테스트를 돌려 다른 기능 영향을 확인한다
+- `rewriteBatchedStatements` 설정을 지우거나 프로필에서 덮어쓰면 대량 적재가 약 10배 느려진다. `DataRowJdbcRepositoryTest.batchIsRewrittenToSingleStatement`가 잡는다
+- 업로드 한도(413)는 Tomcat이 검사해서 MockMvc로는 재현되지 않는다. 실제 서버(RANDOM_PORT) 테스트가 필요하다
+- 테스트에서 `@TestPropertySource`나 `properties`로 설정을 바꾸면 Spring 컨텍스트가 따로 뜬다(느려짐). 꼭 필요한 곳에만 쓴다 (현재: 업로드 서비스 batch-size 2, 업로드 한도 1KB, perf rewrite 끔)
+- 성능 숫자는 로컬 Windows + Docker Desktop 기준이다. DB 왕복 비용이 운영 환경과 다를 수 있다
