@@ -114,6 +114,20 @@ public class Dataset extends BaseTimeEntity {
         columns.clear();
     }
 
+    /**
+     * CSV 적재를 마치고 행 수를 기록한다. 이미 적재된 데이터를 바꾼 경우(기존 행 수 > 0)에만 업무 버전을 올린다.
+     * 0행 적재는 허용하지 않으므로 "행 수 > 0"이 곧 "적재된 적 있음"이다.
+     */
+    public void completeLoad(long loadedRowCount) {
+        if (loadedRowCount < 1) {
+            throw new IllegalArgumentException("적재한 행이 1개 이상이어야 합니다.");
+        }
+        if (this.rowCount > 0) {
+            this.datasetVersion++;
+        }
+        this.rowCount = loadedRowCount;
+    }
+
     public Long getId() {
         return id;
     }
