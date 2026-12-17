@@ -31,11 +31,29 @@ docker compose up -d          # 로컬 MySQL·Redis
 ```bash
 ./gradlew test                 # Docker 실행 중이어야 함 (Testcontainers)
 ./gradlew jacocoTestReport     # build/reports/jacoco/test/html
+./gradlew perfTest             # 성능 측정(@Tag("perf"))만 실행. 기본 test에서는 빠진다
 ```
 
 ## 측정 수치
 
-(작성 예정)
+### CSV 10만 행 적재 (FR-04)
+
+- 조건: 8컬럼 10만 행 CSV(8.7MB), `POST /api/datasets/{id}/upload`와 같은 서비스 경로(2회 스트리밍 읽기 → JdbcTemplate `batchUpdate`, 한 트랜잭션)
+- 환경: 로컬 Windows 11 + Docker Desktop, Testcontainers MySQL 8.4. 측정일 2026-12-17
+- 방법: `./gradlew perfTest`. 1만 행으로 예열한 뒤 배치 크기를 순방향(500→5,000)·역방향(5,000→500)으로 한 번씩 측정. 아래는 두 번의 평균
+
+| rewriteBatchedStatements | 배치 크기 | 1차 읽기(검증·타입 판단) | 적재 | 전체 | 행/초 |
+| --- | --- | --- | --- | --- | --- |
+| false | 500 | 0.2s | 38.8s | 39.0s | 약 2,600 |
+| false | 1,000 | 0.2s | 38.4s | 38.6s | 약 2,600 |
+| false | 5,000 | 0.2s | 38.5s | 38.7s | 약 2,600 |
+| **true** | 500 | 0.2s | 5.5s | 5.7s | 약 17,700 |
+| **true** | 1,000 (현재 기본값) | 0.2s | 4.0s | 4.1s | 약 24,200 |
+| **true** | 5,000 | 0.2s | 1.7s | 1.9s | 약 53,500 |
+
+- `rewriteBatchedStatements`가 꺼져 있으면 배치 크기와 상관없이 행마다 INSERT를 보내서 시간이 같다. 켜면 배치 하나가 여러 행짜리 INSERT 1문장이 된다 (1,000행 배치 → INSERT 1문장, `DataRowJdbcRepositoryTest`에서 확인)
+- 켜고 나서는 배치가 클수록 빠르다(DB 왕복 수 200회 → 20회). 차이가 이만큼 큰 데에는 로컬 Docker Desktop의 네트워크 왕복 비용이 섞였을 수 있어, EC2에서 다시 잰다
+- 1차 읽기(파일 전체 파싱 + 타입 판단)는 0.2초로, 파일을 두 번 읽는 비용은 적재 시간에 비해 작다
 
 ## 비용
 
