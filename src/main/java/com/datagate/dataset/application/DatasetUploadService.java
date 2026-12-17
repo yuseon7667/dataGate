@@ -80,13 +80,15 @@ public class DatasetUploadService {
 
     /**
      * @param tenantId 요청자의 테넌트 (토큰에서 꺼낸 값)
-     * @throws BusinessException 404 다른 테넌트이거나 없는 데이터셋, 400 CSV 형식 오류
+     * @throws BusinessException 404 다른 테넌트이거나 없는 데이터셋, 409 DEPRECATED 데이터셋, 400 CSV 형식 오류
      */
     @Transactional
     public DatasetUploadResult upload(Long tenantId, Long datasetId, CsvInput input) {
         long start = System.nanoTime();
         Dataset dataset = datasetRepository.findByIdAndTenantId(datasetId, tenantId)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "NOT_FOUND", "데이터셋을 찾을 수 없습니다."));
+        // 파일을 읽기 전에 확인한다. DEPRECATED면 409
+        dataset.ensureLoadable();
 
         Scan scan = scan(input);
         List<String> stdNames = toStdNames(scan);

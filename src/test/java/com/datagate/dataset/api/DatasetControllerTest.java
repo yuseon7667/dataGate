@@ -36,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 데이터셋 생성·CSV 업로드 API (FR-04). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
+ * 데이터셋 생성·CSV 업로드 API (FR-04), 상태 전이 API (FR-05). 가입·로그인·회원 추가 API로 실제 토큰을 받아 역할별로 요청한다.
  * 각 테스트는 @Transactional로 끝나면 롤백된다.
  */
 @SpringBootTest
@@ -214,7 +214,125 @@ class DatasetControllerTest {
                 .andExpect(jsonPath("$.message").value(containsString("1번째 데이터 행")));
     }
 
+    // ---------- 상태 전이 (FR-05) ----------
+
+    @ParameterizedTest(name = "{0}은 공개·폐기할 수 있다")
+    @EnumSource(value = MemberRole.class, names = {"OWNER", "ADMIN"})
+    @DisplayName("OWNER와 ADMIN은 적재된 데이터셋을 공개하고 폐기할 수 있다")
+    void publishAndDeprecate(MemberRole role) throws Exception {
+        Long datasetId = uploadedDatasetId("공개");
+
+        changeStatus(tokens.get(role), datasetId, "publish")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.datasetId").value(datasetId))
+                .andExpect(jsonPath("$.status").value("PUBLISHED"))
+                .andExpect(jsonPath("$.datasetVersion").value(1));
+        assertThat(datasetRepository.findById(datasetId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+
+        changeStatus(tokens.get(role), datasetId, "deprecate")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DEPRECATED"));
+        assertThat(datasetRepository.findById(datasetId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.DEPRECATED);
+    }
+
+    @Test
+    @DisplayName("VIEWER가 공개·폐기하면 403이고 상태가 바뀌지 않는다")
+    void changeStatusViewerForbidden() throws Exception {
+        Long draftId = uploadedDatasetId("초안");
+        Long publishedId = uploadedDatasetId("공개됨");
+        changeStatus(tokens.get(MemberRole.OWNER), publishedId, "publish").andExpect(status().isOk());
+
+        changeStatus(tokens.get(MemberRole.VIEWER), draftId, "publish")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        changeStatus(tokens.get(MemberRole.VIEWER), publishedId, "deprecate")
+                .andExpect(status().isForbidden());
+
+        assertThat(datasetRepository.findById(draftId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.DRAFT);
+        assertThat(datasetRepository.findById(publishedId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("토큰 없이 공개·폐기하면 401")
+    void changeStatusUnauthorized() throws Exception {
+        Long datasetId = uploadedDatasetId("공개");
+
+        mockMvc.perform(post("/api/datasets/{id}/publish", datasetId)).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/datasets/{id}/deprecate", datasetId)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("다른 테넌트의 데이터셋이나 없는 데이터셋을 공개·폐기하면 404")
+    void changeStatusNotFound() throws Exception {
+        Long datasetId = uploadedDatasetId("공개");
+        signup("globex", "owner@globex.io");
+        String globexOwner = login("globex", "owner@globex.io");
+
+        changeStatus(globexOwner, datasetId, "publish")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        changeStatus(globexOwner, datasetId, "deprecate").andExpect(status().isNotFound());
+        changeStatus(tokens.get(MemberRole.OWNER), 999_999L, "publish").andExpect(status().isNotFound());
+
+        assertThat(datasetRepository.findById(datasetId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.DRAFT);
+    }
+
+    @Test
+    @DisplayName("허용 안 된 전이(DRAFT 폐기, 재공개, 폐기 후 공개)는 409 INVALID_STATE")
+    void invalidTransitionConflict() throws Exception {
+        String owner = tokens.get(MemberRole.OWNER);
+        Long datasetId = uploadedDatasetId("전이");
+
+        changeStatus(owner, datasetId, "deprecate")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        changeStatus(owner, datasetId, "publish").andExpect(status().isOk());
+        changeStatus(owner, datasetId, "publish")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        changeStatus(owner, datasetId, "deprecate").andExpect(status().isOk());
+        changeStatus(owner, datasetId, "publish").andExpect(status().isConflict());
+        changeStatus(owner, datasetId, "deprecate").andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("데이터를 올리지 않은 데이터셋을 공개하면 409이고 DRAFT로 남는다")
+    void publishEmptyConflict() throws Exception {
+        Long datasetId = createdDatasetId("빈 데이터셋");
+
+        changeStatus(tokens.get(MemberRole.OWNER), datasetId, "publish")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        assertThat(datasetRepository.findById(datasetId).orElseThrow().getStatus()).isEqualTo(DatasetStatus.DRAFT);
+    }
+
+    @Test
+    @DisplayName("폐기된 데이터셋에 CSV를 올리면 409")
+    void uploadDeprecatedConflict() throws Exception {
+        String owner = tokens.get(MemberRole.OWNER);
+        Long datasetId = uploadedDatasetId("폐기");
+        changeStatus(owner, datasetId, "publish").andExpect(status().isOk());
+        changeStatus(owner, datasetId, "deprecate").andExpect(status().isOk());
+
+        upload(owner, datasetId, csvFile("a\n1\n"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    }
+
     // ---------- helpers ----------
+
+    private Long uploadedDatasetId(String name) throws Exception {
+        Long datasetId = createdDatasetId(name);
+        upload(tokens.get(MemberRole.OWNER), datasetId, csvFile("a\n1\n")).andExpect(status().isOk());
+        return datasetId;
+    }
+
+    private ResultActions changeStatus(String token, Long datasetId, String action) throws Exception {
+        return mockMvc.perform(post("/api/datasets/{id}/" + action, datasetId)
+                .header("Authorization", "Bearer " + token));
+    }
 
     private Long createdDatasetId(String name) throws Exception {
         String response = createDataset(tokens.get(MemberRole.OWNER), name)
