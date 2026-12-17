@@ -1,6 +1,6 @@
 # 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
 
-- 기준일: 2026-12-17 (FR-03 브랜치 `feat/fr-03-tenant-isolation`, PR [#22](https://github.com/yuseon7667/dataGate/pull/22). 머지되면 main에 들어간다)
+- 기준일: 2026-12-17 (main `9d56019`, FR-03 PR #22 머지 반영)
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
@@ -25,7 +25,7 @@
   - `application-prod.yml`: 모든 접속 정보를 환경변수로만 받음. 실제 값 없음
   - `src/test/resources/application-test.yml`: DB·Redis는 Testcontainers가 주입, 테스트 전용 고정 JWT 키
 - `./gradlew bootRun` 때 `build.gradle`이 `.env` 값을 환경변수로 넣는다 (이미 있는 OS 환경변수가 우선). `.env.example`에는 변수 이름만 둔다 (`.env`는 Git 제외)
-- Flyway: `db/migration` (현재 V1~V4. V4 `data_row`는 FR-04 브랜치)
+- Flyway: `db/migration` (현재 V1~V4)
 - 공통 엔티티: `BaseTimeEntity`(created_at·updated_at), `JpaAuditingConfig`
 - 공통 에러 응답: `{code, message}` 형식 (`common/error/`)
   - 400 `INVALID_INPUT`, 401 `AUTHENTICATION_FAILED`, 403 `FORBIDDEN`, 409 `DUPLICATE`
@@ -44,7 +44,7 @@
   - 예외 (12/17, FR-03): 테넌트 필터를 검증하는 테스트(`TenantFilterTest`, `TenantIsolationIntegrationTest`)도 @Transactional 없이 쓴다. 테스트 트랜잭션이 먼저 시작되면 실제 요청과 다른 경로를 탄다
 - 성능 측정 테스트 (12/17): `@Tag("perf")`는 기본 `test`에서 빠진다. `./gradlew perfTest`로만 실행하고 결과는 표준 출력으로 본다. CI에서도 돌지 않는다
 - CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
-- 현재 테스트 (12/17, FR-03 브랜치): 270개 전부 통과, JaCoCo 라인 커버리지 637/658 (약 96.8%)
+- 현재 테스트 (12/17, main `9d56019`): 270개 전부 통과, JaCoCo 라인 커버리지 637/658 (약 96.8%)
 
 ## 남은 것
 
@@ -54,7 +54,7 @@
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
   - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
-- [ ] GitHub에 머지된 원격 브랜치 5개가 남아 있다: `chore/project-structure`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-04-dataset`. 정리 여부는 미정
+- [ ] GitHub에 머지된 원격 브랜치 10개가 남아 있다 (12/17 기준): `chore/project-structure`, `chore/handoff-docs`, `chore/handoff-dataset-fr05`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-03-tenant-isolation`, `feat/fr-04-dataset`, `feat/fr-04-csv-upload`, `feat/fr-05-dataset-status`. 정리 여부는 미정
 
 ## 결정사항
 

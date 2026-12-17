@@ -1,6 +1,6 @@
 # 인증: 회원가입·로그인 (FR-01)
 
-- 기준일: 2026-12-17 (FR-03 반영: TenantContextFilter·로그인과 테넌트 필터, PR [#22](https://github.com/yuseon7667/dataGate/pull/22))
+- 기준일: 2026-12-17 (main `9d56019`, FR-03 반영: TenantContextFilter·로그인과 테넌트 필터, PR [#22](https://github.com/yuseon7667/dataGate/pull/22))
 - 관련 PR: [#14](https://github.com/yuseon7667/dataGate/pull/14) V1 스키마(tenant·member), [#15](https://github.com/yuseon7667/dataGate/pull/15) 회원가입·로그인 API
 - 이슈: [#1](https://github.com/yuseon7667/dataGate/issues/1) [FR-01] 회원가입·로그인 — **완료로 닫음**
 - 일정: 1주차 12/8 ~ 12/10

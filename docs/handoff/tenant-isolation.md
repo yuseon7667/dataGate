@@ -1,8 +1,8 @@
-# 테넌트 데이터 격리 (FR-03)
+# 테넌트 데이터 격리 (FR-03 완료)
 
-- 기준일: 2026-12-17 (브랜치 `feat/fr-03-tenant-isolation`, main `2c02b91`에서 분기)
-- 관련 PR: [#22](https://github.com/yuseon7667/dataGate/pull/22) (리뷰 대기)
-- 이슈: [#3](https://github.com/yuseon7667/dataGate/issues/3) [FR-03] 열림
+- 기준일: 2026-12-17 (main `9d56019`)
+- 관련 PR: [#22](https://github.com/yuseon7667/dataGate/pull/22) FR-03 테넌트 필터로 데이터 격리 — 머지됨 (squash, 12/17)
+- 이슈: [#3](https://github.com/yuseon7667/dataGate/issues/3) [FR-03] — **완료로 닫힘**
 - 일정 (Notion ①): 12/17 TenantContext + Hibernate Filter, 12/18 다른 테넌트 데이터 접근 차단 통합 테스트 → **둘 다 12/17에 구현·테스트 통과**
 
 ## 목표
@@ -56,7 +56,7 @@
 
 ## 남은 것
 
-- [x] 커밋·PR #22 (`FR-03 테넌트 필터로 데이터 격리`, Closes #3). 머지 후 이 문서의 PR 상태 갱신
+- [x] PR #22 머지 (12/17, `9d56019`), 이슈 #3 닫힘
 - [x] `applyToLoadByKey` 적용 여부 결정 → false 유지 (12/17, 결정사항)
 - [x] 다른 기능 handoff 반영 (12/17): `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터), `dataset.md`, `member-roles.md`
 - [x] CLAUDE.md "테넌트 격리" 규칙에 필터가 안 걸리는 경로와 새 엔티티 규칙 추가 (12/17 승인·반영)
