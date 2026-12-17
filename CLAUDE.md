@@ -78,7 +78,7 @@ com.datagate
 ## 세션 규칙 (기능별 분리)
 
 - 한 세션은 하나의 기능만 다룬다. 기능별 진행 상황은 `docs/handoff/<기능>.md`에 있다.
-  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`
+  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`, `tenant-isolation`
 - 세션을 시작하면 해당 handoff 문서를 먼저 읽고, 남은 작업부터 이어간다.
 - 다른 기능의 코드 수정이 필요해 보이면 직접 고치지 말고 먼저 알려 준다.
 - 세션을 마칠 때(또는 내가 요청할 때) 해당 handoff 문서를 최신 상태로 갱신한다.
