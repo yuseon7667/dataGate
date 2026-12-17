@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 데이터셋 목록의 테넌트 격리 (NFR-02 + FR-03). 목록 쿼리에는 tenantId 조건이 없고 테넌트 필터만 거른다.
+ * 데이터셋 목록(NFR-02)과 단건 조회(FR-03)의 테넌트 격리. 두 쿼리 모두 tenantId 조건이 없고 테넌트 필터만 거른다.
  *
  * <p>@Transactional을 걸지 않는다(TenantIsolationIntegrationTest와 같은 이유). 실제 요청처럼 TenantContext가 채워진 뒤
  * 서비스 트랜잭션이 새로 시작되는 경로를 확인한다. 끝나면 직접 지운다.
@@ -115,7 +115,30 @@ class DatasetListIsolationTest {
                 .andExpect(jsonPath("$.hasNext").value(false));
     }
 
+    @Test
+    @DisplayName("단건 조회: A가 B의 데이터셋 ID로 조회하면 404이고, 없는 ID와 응답 본문이 같다. B는 자기 것을 200으로 본다")
+    void detailOfOtherTenantIsNotFound() throws Exception {
+        Long b1 = createDataset(ownerB, "B-1");
+        uploadCsv(ownerB, b1);
+
+        String otherTenant = detail(ownerA, b1).andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String missing = detail(ownerA, 999_999_999L).andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(otherTenant).isEqualTo(missing).contains("NOT_FOUND").doesNotContain("B-1");
+        // 대조군: 404가 데이터 준비 문제가 아님
+        detail(ownerB, b1)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("B-1"))
+                .andExpect(jsonPath("$.columns.length()").value(2));
+    }
+
     // ---------- helpers ----------
+
+    private ResultActions detail(String token, Long datasetId) throws Exception {
+        return mockMvc.perform(get("/api/datasets/{id}", datasetId).header("Authorization", "Bearer " + token));
+    }
 
     private static List<Long> ids(String response) {
         List<Number> ids = JsonPath.read(response, "$.content[*].datasetId");

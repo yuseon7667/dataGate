@@ -100,6 +100,18 @@ public class DatasetService {
     }
 
     /**
+     * 현재 테넌트의 데이터셋 한 건과 컬럼 (FR-03 단건 조회). 쿼리는 데이터셋 1 + 컬럼 1.
+     * 컬럼은 LAZY라 트랜잭션 안에서 {@link DatasetSummary}로 옮긴다 (OSIV 꺼짐).
+     *
+     * @throws BusinessException 404 다른 테넌트이거나 없는 데이터셋
+     * @throws IllegalStateException TenantContext가 비어 있음
+     */
+    @Transactional(readOnly = true)
+    public DatasetSummary get(Long datasetId) {
+        return DatasetSummary.from(getOwned(datasetId));
+    }
+
+    /**
      * 현재 테넌트(TenantContext)의 데이터셋을 테넌트 필터(FR-03)로 찾는다. 호출하는 쪽 트랜잭션 안에서 부른다 (업로드 서비스도 사용).
      * 다른 테넌트의 데이터셋과 없는 데이터셋을 같은 404로 응답해 존재를 숨긴다.
      *
