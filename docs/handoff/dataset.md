@@ -1,7 +1,7 @@
-# 데이터셋 (FR-04·FR-05·NFR-02 완료, 단건 조회(FR-03) 구현 — PR 전)
+# 데이터셋 (FR-04·FR-05·NFR-02 완료, 단건 조회(FR-03) 완료)
 
-- 기준일: 2026-12-17 (main `0e62d21`에서 `feat/fr-03-dataset-detail` 브랜치, 커밋 전)
-- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이, [#25](https://github.com/yuseon7667/dataGate/pull/25) 목록·N+1 — 모두 머지됨
+- 기준일: 2026-12-17 (main `4fc35e8`, 단건 조회 PR #28 머지 후)
+- 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이, [#25](https://github.com/yuseon7667/dataGate/pull/25) 목록·N+1, [#28](https://github.com/yuseon7667/dataGate/pull/28) 단건 조회 — 모두 머지됨
 - 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04], [#5](https://github.com/yuseon7667/dataGate/issues/5) [FR-05] 닫힘. NFR-02는 GitHub 이슈 없이 진행 (PR #25)
 - 일정: CSV 업로드가 5일 늦어(12/12 → 12/17) FR-05(12/13)도 12/17에 했다. 목록·N+1(12/14~15)은 FR-03 테넌트 필터 뒤로 미뤄 12/17에 구현했다 (아래 결정사항)
 
@@ -109,8 +109,7 @@
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
 - [x] 데이터셋 목록 API + N+1 재현·해결 (NFR-02) — 12/17 PR #25 머지 (`f852718`)
   - [ ] (선택) local 프로필 + p6spy 로그로 실제 요청의 전후 SQL을 한 번 보고 README에 붙이기 (계획에 있었지만 아직 안 함)
-- [x] 단건 조회 API `GET /api/datasets/{id}` (FR-03) — 12/17 구현·테스트 통과
-  - [ ] 커밋·PR (`FR-03 데이터셋 단건 조회 API`)
+- [x] 단건 조회 API `GET /api/datasets/{id}` (FR-03) — 12/17 PR #28 머지 (`4fc35e8`)
 - [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
 - [x] ~~테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토~~ → 12/17 `findVisibleById`(JPQL, 필터 기반)로 교체. 자세한 내용은 `tenant-isolation.md`
 
