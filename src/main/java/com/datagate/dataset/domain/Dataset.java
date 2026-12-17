@@ -27,7 +27,8 @@ import java.util.List;
  * 테넌트가 등록한 데이터셋. 이름은 같은 테넌트 안에서만 유일하다 (대소문자 무시, DB collation 기준).
  *
  * <p>테넌트 소유 엔티티이므로 CLAUDE.md 규칙상 Hibernate Filter를 거쳐야 한다.
- * TenantFilter는 12/17(FR-03)에 적용한다. 그 전까지 Dataset 조회 API는 만들지 않는다.
+ * TenantFilter는 FR-03에서 적용한다. 그 전까지 Dataset을 조회하는 곳은 tenantId 조건을 직접 건다
+ * ({@code DatasetRepository.findByIdAndTenantId}, CSV 업로드).
  *
  * <p>datasetVersion은 업무상 버전(데이터 교체 시 증가), lockVersion은 JPA 낙관적 락용이다. 둘을 섞지 않는다.
  */
