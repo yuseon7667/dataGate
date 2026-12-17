@@ -21,3 +21,8 @@
 - 맡긴 일: FR-03 계획(선택지·추천), TenantContext·Hibernate Filter 구현, 격리 통합 테스트, PR #22, handoff·CLAUDE.md 갱신. 필터 활성화 위치·대상 엔티티·`findById` 정책(`applyToLoadByKey` 미적용)은 내가 정함
 - 틀린 답: AI 계획은 "트랜잭션 시작(`doBegin`) 때 필터를 켜면 모든 조회에 걸린다"는 전제였다. 실제로는 ① 이미 시작된 트랜잭션에 참여하는 경우(@Transactional 테스트)와 ② 트랜잭션 없이 실행되는 리포지토리 쿼리 메서드(`findVisibleById`)에서 필터가 꺼져 다른 테넌트 데이터가 보였다. 또 "`findById`에는 필터를 걸 수 없다"고 했는데, Hibernate 7.4에는 `applyToLoadByKey` 옵션이 있었다
 - 어떻게 알아챘는지: ①은 기존 테스트 구조를 읽다가, ②는 새 `TenantFilterTest`가 실패해서 발견. `applyToLoadByKey`는 추측하지 않고 jar의 `@FilterDef`를 `javap`로 열어 보다가 발견. 마지막에 필터 활성화 코드를 지워 테스트 10개가 실패하는 것으로 테스트가 실제로 필터를 검증하는지 확인
+
+## 2026-W51 추가 (NFR-02 데이터셋 목록 N+1)
+- 맡긴 일: NFR-02 계획(API 스펙·해결 방법·쿼리 수 측정 방법 선택지와 추천), 목록 API 구현, N+1 전후 쿼리 수 측정 테스트, PR #25, handoff·README 갱신. 배치 로딩 채택·`fail_on_pagination_over_collection_fetch` 적용·VIEWER 허용·단건 조회 분리는 내가 정함
+- 틀린 답: AI 계획은 "컬렉션 fetch join + 페이징이면 Hibernate가 전부 읽어 메모리에서 자른다"였다. 실제로 Hibernate 7.4 + MySQL은 LIMIT을 서브쿼리(derived table)로 내려 DB에서 페이징했고, 메모리 페이징은 컬렉션 필드로 먼저 정렬하는 등 서브쿼리로 못 내리는 경우에만 생겼다
+- 어떻게 알아챘는지: 설정을 켜고 "예외가 나야 한다"는 학습 테스트를 썼는데 통과하지 않았다. jar의 분기 코드(`isPaginationPushedToDerivedTable`)를 `javap`로 보고, SQL 로그를 테스트에서 잡아 `from (select … limit ?,?)`를 확인한 뒤 테스트를 실제 동작 기준으로 고쳤다. 오래된 지식(Hibernate 5·6 시절)을 그대로 계획에 쓰지 말고 테스트로 확인해야 한다
