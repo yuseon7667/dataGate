@@ -20,7 +20,7 @@
     - 12/17 추가 (FR-04)
       - `spring.datasource.hikari.data-source-properties.rewriteBatchedStatements: true`: MySQL 드라이버가 batchUpdate를 여러 행짜리 INSERT 한 문장으로 묶는다. URL이 아니라 여기 둬서 local·prod·Testcontainers 모두 적용
       - `spring.servlet.multipart.max-file-size` / `max-request-size: 50MB` (기본 1MB)
-      - `datagate.upload.batch-size: 1000` (data_row 배치 크기)
+      - `datagate.upload.batch-size: 5000` (data_row 배치 크기. 처음 1,000에서 측정 후 5,000으로 바꿈)
   - `application-local.yml`: docker compose의 MySQL·Redis, 접속 정보와 `JWT_SECRET`은 환경변수(.env), p6spy 로그 켬
   - `application-prod.yml`: 모든 접속 정보를 환경변수로만 받음. 실제 값 없음
   - `src/test/resources/application-test.yml`: DB·Redis는 Testcontainers가 주입, 테스트 전용 고정 JWT 키
@@ -48,7 +48,7 @@
 - [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
-  - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size` 기본값을 정하고 README 측정 수치를 고친다 (dataset 문서의 "배치 크기 기본값 결정")
+  - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
 - [ ] GitHub에 머지된 원격 브랜치 5개가 남아 있다: `chore/project-structure`, `feat/v1-tenant-member`, `feat/fr-01-signup-login`, `feat/fr-02-member-roles`, `feat/fr-04-dataset`. 정리 여부는 미정
 
 ## 결정사항

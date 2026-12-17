@@ -28,7 +28,7 @@ spring:
 
 datagate:
   upload:
-    batch-size: 1000   # data_row batchUpdate 한 번에 보낼 행 수
+    batch-size: 5000   # data_row batchUpdate 한 번에 보낼 행 수. 로컬 측정(README) 기준. EC2에서 다시 재서 확인한다
 
 jwt:
   access-token-validity: 1h   # secret은 프로필별 파일에서 환경변수로 받는다

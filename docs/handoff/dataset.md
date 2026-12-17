@@ -2,7 +2,7 @@
 
 - 기준일: 2026-12-17 (브랜치 `feat/fr-04-csv-upload`, main `3610741` 기준)
 - 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 데이터셋·컬럼 엔티티와 데이터셋 생성 API, CSV 업로드 PR은 아직 안 올림
-- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 데이터셋 생성·CSV 업로드 — **열려 있음**. 10만 행 적재는 성공(로컬 4.1초). PR 머지 후 닫는다
+- 이슈: [#4](https://github.com/yuseon7667/dataGate/issues/4) [FR-04] 데이터셋 생성·CSV 업로드 — **열려 있음**. 10만 행 적재는 성공(로컬, 배치 5,000 기준 약 1.9초). PR 머지 후 닫는다
 - 일정: CSV 업로드는 원래 12/12 일정이었는데 12/17에 끝나서 5일 늦었다. FR-05(12/13)와 목록·N+1(12/14~15)이 밀려 있다
 
 ## 목표
@@ -50,7 +50,7 @@
 2. 1차 읽기: UTF-8 엄격 디코딩, BOM 제거, 헤더 검증(빈 값, 200자, 대소문자 무시 중복), 행마다 값 개수 검증, 컬럼별 타입 판단. DB에 쓰지 않는다
 3. std_name 변환 → `clearColumns` → `flush` → `addColumn` → `flush`
 4. `DELETE FROM data_row WHERE dataset_id = ?`
-5. 2차 읽기: `{std_name: 원본 문자열}` JSON(LinkedHashMap 순서 유지)을 `datagate.upload.batch-size`(기본 1,000)씩 `batchUpdate`
+5. 2차 읽기: `{std_name: 원본 문자열}` JSON(LinkedHashMap 순서 유지)을 `datagate.upload.batch-size`(기본 5,000)씩 `batchUpdate`
 6. `completeLoad(rowCount)`
 - 메모리는 행 수가 아니라 배치 크기에 비례한다 (두 번 다 한 줄씩 스트리밍)
 
@@ -72,7 +72,7 @@
 ## 남은 것
 
 - [ ] **FR-04 PR 올리기** → 리뷰·머지 후 이슈 #4 닫기
-- [ ] **배치 크기 기본값 결정**: 지금 1,000. 측정상 5,000이 2배 넘게 빠르다. 로컬 Docker 네트워크 영향일 수 있어 EC2에서 다시 재고 정할지, 지금 바꿀지 결정 필요
+- [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
 - [ ] **상태 전이 도메인 메서드 (FR-05)**: DRAFT → PUBLISHED → DEPRECATED, 허용 안 된 전이는 예외, setter 금지 (CLAUDE.md)
   - 업로드를 어떤 상태에서 허용할지 함께 정한다 (지금은 상태 검사 없음. PUBLISHED 재업로드 허용 여부)
 - [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)**
@@ -103,6 +103,7 @@
 | 12/17 | 헤더 중복은 대소문자 무시로 검사 | `source_name` UNIQUE가 `_ci` collation이라 DB에서 409로 터지기 전에 400으로 알려 준다 |
 | 12/17 | 업로드 한도 50MB, 넘으면 413 | Spring 기본 1MB로는 10만 행 CSV를 못 받는다 |
 | 12/17 | 성능 테스트는 `@Tag("perf")`로 기본 `test`에서 제외, `perfTest` 태스크 | 약 5분 걸린다 |
+| 12/17 | 배치 크기 기본값 5,000 (처음 1,000) | 로컬 측정 4.1초 → 1.9초. 5,000행 배치는 약 0.75MB라 MySQL 패킷 한도(64MB)보다 훨씬 작다. EC2에서 다시 확인 |
 | 12/17 | 표준용어 사전(한글 → 영문)은 범위 밖, 한글 헤더는 `col_{순번}` + 접미사 | 한계: "설명"처럼 "명"으로 끝나면 `_nm`이 붙는다 |
 
 ## 관련 파일 / 테이블
