@@ -1,9 +1,9 @@
 # 테넌트 데이터 격리 (FR-03)
 
-- 기준일: 2026-12-17 (main `2c02b91`, 브랜치 `feat/fr-03-tenant-isolation`)
-- 관련 PR: 아직 없음
-- 이슈: [#3](https://github.com/yuseon7667/dataGate/issues/3) [FR-03]
-- 일정 (Notion ①): 12/17 TenantContext + Hibernate Filter, 12/18 다른 테넌트 데이터 접근 차단 통합 테스트
+- 기준일: 2026-12-17 (브랜치 `feat/fr-03-tenant-isolation`, main `2c02b91`에서 분기)
+- 관련 PR: 아직 없음 (커밋 전)
+- 이슈: [#3](https://github.com/yuseon7667/dataGate/issues/3) [FR-03] 열림
+- 일정 (Notion ①): 12/17 TenantContext + Hibernate Filter, 12/18 다른 테넌트 데이터 접근 차단 통합 테스트 → **둘 다 12/17에 구현·테스트 통과**
 
 ## 목표
 
@@ -12,34 +12,105 @@
 
 ## 완료된 것
 
-- (없음)
+### 구조 (`com.datagate.common.tenant`)
+- `TenantContext`: ThreadLocal. `current()`, `require()`(비면 `IllegalStateException`), `runAs`/`callAs`(끝나면 이전 값 복원). `set`/`clear`는 패키지 전용
+- `TenantContextFilter`: Security 체인에서 `BearerTokenAuthenticationFilter` 바로 뒤 (`SecurityConfig.addFilterAfter`). JWT `tenantId` 클레임으로 채우고 `finally`에서 비움
+  - 인증 안 된 요청(가입·로그인)은 빈 채로 통과. JWT 인증인데 `tenantId` 클레임이 없으면 401 `AUTHENTICATION_FAILED`
+  - `@Component`가 아니다 (Boot가 서블릿 필터로 한 번 더 등록하는 것을 막음)
+- `package-info.java`의 `@FilterDef(name = "tenantFilter", @ParamDef(tenantId, Long))`, `TenantFilters`(이름·파라미터·조건 상수)
+- `TenantFilterJpaTransactionManager` + `TenantFilterConfig`: Boot 기본 `transactionManager`를 대체. TenantContext가 있으면 필터를 켜고 없으면 끈다
+  - `doBegin` 직후 (새 트랜잭션)
+  - `doGetTransaction` (참여하는 트랜잭션 포함, 매 `getTransaction`마다). 테스트 `@Transactional`처럼 TenantContext가 정해지기 전에 시작된 트랜잭션에 서비스가 참여하는 경우
+  - Boot 4.2 `JpaBaseConfiguration.transactionManager`가 `@ConditionalOnMissingBean(TransactionManager.class)`인 것을 jar에서 확인. 자동 설정과 같게 `TransactionManagerCustomizers`를 적용
+
+### 엔티티·조회
+- `@Filter`: `Dataset`, `Member`
+- `DatasetRepository.findVisibleById` (JPQL `select d from Dataset d where d.id = :id`): `findByIdAndTenantId`를 대체
+- `DatasetService.getOwned(datasetId)`: `TenantContext.require()` → `findVisibleById` → 없으면 404 `NOT_FOUND`. 업로드 서비스도 이것을 씀 (404 생성이 한 곳)
+- `publish`/`deprecate`/`upload`에서 `tenantId` 인자를 없앴다 (`create`는 새 데이터셋의 테넌트가 필요해 유지)
+- `DatasetRepository`, `MemberRepository`에 타입 레벨 `@Transactional(readOnly = true)` (아래 주의사항 참고)
+
+### 테스트 (모두 `common/tenant/`)
+- `TenantContextTest` 6: 기본 비어 있음·require 실패, callAs 뒤 비움, 예외에도 비움, 중첩 복원, null 거부, 자식 스레드에 전달 안 됨
+- `TenantContextFilterTest` 6: JWT로 채우고 비움, 체인 예외에도 비움, 비인증 통과, JWT 아닌 인증, 클레임 없음 401, 요청 간 누수 없음
+- `TenantFilterTest` 7 (Testcontainers, @Transactional 없음)
+  - 트랜잭션 매니저 교체 확인
+  - A 컨텍스트에서 findAll·count·findVisibleById·파생 쿼리·Member 조회가 A만 봄
+  - 컨텍스트 없으면 필터 꺼짐
+  - REQUIRES_NEW, 바깥 트랜잭션 참여
+  - **학습:** `findById`(B 보임), 네이티브 쿼리·JdbcTemplate(필터 안 걸림)
+- `TenantIsolationIntegrationTest` 10 (MockMvc, 실제 토큰, @Transactional 없음)
+  - A OWNER → B 데이터셋 upload/publish/deprecate 404, **없는 ID와 응답 본문이 같음**
+  - 거부 뒤 B 데이터 그대로: status, dataset_version, lock_version, row_count, 컬럼 수, data_row 수
+  - 대조군: B는 자기 데이터셋 공개 200
+  - A VIEWER 403
+  - 같은 이메일이 두 테넌트에 있어도 로그인하면 각자 자기 테넌트 토큰을 받음
+  - B에 있는 이메일도 A에 회원 추가 가능
+  - tenantId 클레임 없는 토큰 401
+  - 요청 후 TenantContext가 비어 있음
+- 기존 `DatasetUploadServiceTest`: TenantContext를 채워 호출하도록 수정. +1 (TenantContext 없으면 `IllegalStateException`, 저장 없음)
+- 결함 주입 (12/17): `syncTenantFilter`에서 `enableFilter`를 지우면 **10개 실패**
+  - `TenantIsolationIntegrationTest` 4, `TenantFilterTest` 3
+  - 기존 `DatasetControllerTest` 2, `DatasetUploadServiceTest` 1
+- 전체 `./gradlew test` 270개 통과, JaCoCo 라인 96.8% (637/658)
 
 ## 남은 것
 
-- [ ] `common/tenant`: `TenantContext`(ThreadLocal), `TenantContextFilter`(Security 체인), 트랜잭션 시작 시 필터 활성화
-- [ ] `Dataset`, `Member`에 `@Filter`
-- [ ] `findByIdAndTenantId` → 필터 기반 단건 조회로 교체, 404 생성 한 곳으로
-- [ ] 테스트: TenantContext·필터 단위, 리포지토리 필터 동작(필터가 안 걸리는 경로 학습 테스트 포함), MockMvc 격리 통합 테스트
-- [ ] 결함 주입 확인: 필터 활성화를 지우면 격리 테스트가 실패하는지
-- [ ] 나중에 정할 것: FR-06 `api_application`(다른 테넌트 회원이 신청하는 구조), FR-08 Open API(API 키 요청의 TenantContext)
+- [ ] 커밋·PR (`FR-03 테넌트 필터로 데이터 격리`), 이슈 #3 닫기
+- [ ] `applyToLoadByKey` 적용 여부 결정 (아래 결정 대기)
+- [ ] 다른 기능 handoff 반영 확인: `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터)
+- [ ] CLAUDE.md "테넌트 격리" 규칙에 필터 우회 경로 목록 추가 제안 (승인 대기)
+- [ ] 나중에 정할 것
+  - FR-06 `api_application`: 다른 테넌트 회원이 신청하는 구조라 단순 `tenant_id` 필터가 맞지 않을 수 있다
+  - FR-08 Open API: API 키 요청에서 TenantContext를 무엇으로 채울지
+  - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
 
 ## 결정사항
 
 | 날짜 | 결정 | 이유 |
 | --- | --- | --- |
 | 12/17 | TenantContext는 Security 체인 안 `OncePerRequestFilter`(Bearer 인증 뒤)에서 채우고 `finally`에서 비운다 | 컨트롤러 밖 예외에도 정리된다. worker·테스트는 `TenantContext.runAs`로 같은 방식 사용 |
-| 12/17 | 필터는 `JpaTransactionManager.doBegin` 직후 켠다 | OSIV가 꺼져 있어 세션은 트랜잭션 시작 때 생긴다. AOP는 트랜잭션과 순서가 어긋나면 조용히 실패 |
-| 12/17 | TenantContext가 비면 필터를 켜지 않는다(가입·로그인). 인증됐는데 tenantId 클레임이 없으면 401 | 로그인은 인증 전에 Member를 찾는다 |
+| 12/17 | 필터는 트랜잭션 매니저에서 켠다: `doBegin` + `doGetTransaction`(참여 포함) | OSIV가 꺼져 있어 세션은 트랜잭션 시작 때 생긴다. AOP는 트랜잭션과 순서가 어긋나면 조용히 실패. 참여 경로는 테스트 @Transactional에서 필요함을 실제로 확인 |
+| 12/17 | TenantContext가 비면 필터를 끈다(가입·로그인). 인증됐는데 tenantId 클레임이 없으면 401. 테넌트 소유 데이터 서비스는 `TenantContext.require()` | 로그인은 인증 전에 Member를 찾는다. 컨텍스트 없이 필터 꺼진 조회를 하지 않도록 서비스에서 한 번 더 막는다 |
 | 12/17 | 필터 대상은 `Dataset`, `Member` | `tenant_id`가 있는 엔티티. `DatasetColumn`은 부모 경유, `data_row`는 JDBC |
-| 12/17 | `findByIdAndTenantId` 대신 필터 기반 JPQL 단건 조회 | 직접 조건이 남아 있으면 필터가 고장 나도 테스트가 통과해 필터를 검증할 수 없다 |
-| 12/17 | 404는 지금처럼 `BusinessException(NOT_FOUND)`, `DatasetService` 한 곳에서 만든다 | common 변경 없이 다른 테넌트·없는 ID를 같은 응답으로 |
+| 12/17 | `findByIdAndTenantId` 대신 필터 기반 JPQL 단건 조회 (`findVisibleById`) | 직접 조건이 남아 있으면 필터가 고장 나도 테스트가 통과해 필터를 검증할 수 없다 (결함 주입으로 확인) |
+| 12/17 | 404는 지금처럼 `BusinessException(NOT_FOUND)`, `DatasetService.getOwned` 한 곳에서 만든다 | common 변경 없이 다른 테넌트·없는 ID를 같은 응답으로 |
+| 12/17 | 업로드·공개·폐기 서비스에서 `tenantId` 인자 제거 | 조회에 쓰이지 않는 인자가 남으면 그 값으로 거른다고 오해한다 |
+| 12/17 | `@FilterDef`는 엔티티가 아니라 `common/tenant/package-info.java` | Member가 Dataset에 묶이지 않게. Boot 엔티티 스캔이 package-info를 읽는 것을 필터 동작 테스트로 확인 |
+| 12/17 | 리포지토리 인터페이스에 `@Transactional(readOnly = true)` | 인터페이스에 선언한 쿼리 메서드는 Spring Data가 트랜잭션을 안 건다 → 서비스 밖에서 부르면 필터가 꺼진 채 실행됨 (`TenantFilterTest`가 처음 실패해서 발견). `save`는 영향 없음을 전체 테스트로 확인 |
+
+### 결정 대기: `@FilterDef(applyToLoadByKey = true)`
+- Hibernate 7.4 `@FilterDef`에 `applyToLoadByKey` 속성이 있다 (기본 false, `@Incubating`)
+  - javadoc: "Specifies that the filter should be applied to operations which fetch an entity by its identifier"
+  - 켜면 `findById`/`em.find`와 `@ManyToOne` 로딩에도 필터가 걸린다. 걸러지는 to-one 연관이 생기면 `EntityFilterException`
+- 장점: 실수로 `findById`를 써도 막힌다
+- 단점: 인큐베이팅 API라 바뀔 수 있다. 필터 안 걸리는 경로가 줄어드는 대신 동작이 더 암묵적이 된다
+- 현재는 기본값(false)이고, 학습 테스트 `findByIdIsNotFiltered`가 이 상태를 고정한다. 켜면 이 테스트의 기대값이 바뀐다
 
 ## 관련 파일 / 테이블
 
-- 테이블: `dataset`, `member` (`tenant_id`)
+- 테이블: `dataset`, `member` (`tenant_id`). 스키마 변경 없음
+- 새 파일: `src/main/java/com/datagate/common/tenant/`
+  - `TenantContext`, `TenantContextFilter`, `TenantFilters`
+  - `TenantFilterJpaTransactionManager`, `TenantFilterConfig`, `package-info`
+- 수정 (승인받음)
+  - `common/config/SecurityConfig` (필터 등록)
+  - `dataset/domain/Dataset`, `member/domain/Member` (`@Filter`)
+  - `dataset/infra/DatasetRepository`, `member/infra/MemberRepository`
+  - `dataset/application/DatasetService`, `DatasetUploadService`, `dataset/api/DatasetController`
+  - `dataset/infra/DataRowJdbcRepository` (주석)
+- 테스트
+  - 새 파일: `src/test/java/com/datagate/common/tenant/` 4개
+  - 수정: `dataset/application/DatasetUploadServiceTest`, `dataset/perf/DatasetUploadPerfSupport`
 
 ## 주의사항
 
-- 필터가 걸리지 않는 경로: `findById`/`em.find`, `getReferenceById`, LAZY `@ManyToOne` 로딩, 네이티브 쿼리, `JdbcTemplate`(`DataRowJdbcRepository`)
-  - 테넌트 소유 엔티티를 이 경로로 조회하지 않는다. 써야 하면 이유를 주석과 PR에 쓴다
-- `DataRowJdbcRepository`에는 필터 기반 조회로 소유를 확인한 데이터셋의 id만 넘긴다
+- **필터가 걸리지 않는 경로**: 테넌트 소유 엔티티를 이 경로로 조회하지 않는다. 써야 하면 이유를 주석과 PR에 쓴다
+  - `findById`/`em.find`, `getReferenceById`, LAZY `@ManyToOne` 로딩
+  - 네이티브 쿼리, `JdbcTemplate`(`DataRowJdbcRepository`)
+  - **트랜잭션 밖 쿼리 메서드**: 리포지토리 타입에 `@Transactional(readOnly = true)`가 없으면 해당
+- 새 테넌트 소유 엔티티를 만들면 `@Filter(name = TenantFilters.NAME, condition = TenantFilters.CONDITION)`을 달고, 리포지토리 타입에 `@Transactional(readOnly = true)`를 단다
+- TenantContext는 **트랜잭션을 시작하기 전에** 채운다. 이미 시작된 트랜잭션 안에서 채우면 다음 `getTransaction`(서비스·리포지토리 호출) 때 반영된다
+- `DataRowJdbcRepository`에는 `DatasetService.getOwned`로 소유를 확인한 데이터셋의 id만 넘긴다
+- 서비스를 직접 부르는 테스트는 `TenantContext.callAs(tenantId, ...)`로 감싼다. 감싸지 않으면 `IllegalStateException`
+- 필터를 검증하는 테스트는 `@Transactional`을 걸지 않는 쪽(`TenantIsolationIntegrationTest`)이 실제 요청 경로다

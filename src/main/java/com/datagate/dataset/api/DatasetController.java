@@ -24,6 +24,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 데이터셋 관리 (FR-04 생성·업로드, FR-05 상태 전이). 목록·단건 조회는 테넌트 필터(FR-03) 적용 후에 추가한다.
+ *
+ * <p>생성은 새 데이터셋을 토큰의 테넌트에 넣어야 하므로 tenantId를 넘긴다. 기존 데이터셋 작업(업로드·공개·폐기)은
+ * TenantContext(FR-03)와 테넌트 필터로 요청자 테넌트의 데이터셋만 찾으므로 tenantId를 넘기지 않는다.
  */
 @RestController
 @RequestMapping("/api/datasets")
@@ -51,13 +54,12 @@ public class DatasetController {
      */
     @PostMapping("/{datasetId}/upload")
     @PreAuthorize("hasAnyRole('OWNER', 'ADMIN')")
-    public DatasetUploadResponse upload(@AuthenticationPrincipal Jwt jwt, @PathVariable Long datasetId,
+    public DatasetUploadResponse upload(@PathVariable Long datasetId,
                                         @RequestPart("file") MultipartFile file) {
         if (file.isEmpty()) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_CSV", "빈 파일입니다.");
         }
-        Long tenantId = jwt.<Number>getClaim(JwtConfig.TENANT_ID_CLAIM).longValue();
-        return DatasetUploadResponse.from(datasetUploadService.upload(tenantId, datasetId, file::getInputStream));
+        return DatasetUploadResponse.from(datasetUploadService.upload(datasetId, file::getInputStream));
     }
 
     /**
@@ -66,16 +68,14 @@ public class DatasetController {
      */
     @PostMapping("/{datasetId}/publish")
     @PreAuthorize("hasAnyRole('OWNER', 'ADMIN')")
-    public DatasetStatusResponse publish(@AuthenticationPrincipal Jwt jwt, @PathVariable Long datasetId) {
-        Long tenantId = jwt.<Number>getClaim(JwtConfig.TENANT_ID_CLAIM).longValue();
-        return DatasetStatusResponse.from(datasetService.publish(tenantId, datasetId));
+    public DatasetStatusResponse publish(@PathVariable Long datasetId) {
+        return DatasetStatusResponse.from(datasetService.publish(datasetId));
     }
 
     /** PUBLISHED → DEPRECATED (FR-05). 허용 안 된 전이는 409(INVALID_STATE). */
     @PostMapping("/{datasetId}/deprecate")
     @PreAuthorize("hasAnyRole('OWNER', 'ADMIN')")
-    public DatasetStatusResponse deprecate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long datasetId) {
-        Long tenantId = jwt.<Number>getClaim(JwtConfig.TENANT_ID_CLAIM).longValue();
-        return DatasetStatusResponse.from(datasetService.deprecate(tenantId, datasetId));
+    public DatasetStatusResponse deprecate(@PathVariable Long datasetId) {
+        return DatasetStatusResponse.from(datasetService.deprecate(datasetId));
     }
 }

@@ -1,4 +1,4 @@
-# 데이터셋 (FR-04·FR-05 완료, 목록·N+1은 FR-03 이후)
+# 데이터셋 (FR-04·FR-05 완료, FR-03 필터 적용됨. 목록·N+1 남음)
 
 - 기준일: 2026-12-17 (main `a295cf6` 기준)
 - 관련 PR: [#17](https://github.com/yuseon7667/dataGate/pull/17) 엔티티·생성 API, [#19](https://github.com/yuseon7667/dataGate/pull/19) CSV 업로드, [#20](https://github.com/yuseon7667/dataGate/pull/20) 상태 전이 — 모두 머지됨
@@ -50,7 +50,7 @@
 - 업로드: VIEWER 403, 401, 다른 테넌트·없는 데이터셋 404(`NOT_FOUND`), DEPRECATED 409(`INVALID_STATE`), CSV 오류 400(`INVALID_CSV`, 몇 번째 행인지 메시지에 포함), file 파트 누락 400(`INVALID_INPUT`), 50MB 초과 413(`FILE_TOO_LARGE`), 동시 수정 409(`CONFLICT`)
 
 ### 업로드 처리 흐름 (`DatasetUploadService`, 한 트랜잭션)
-1. `findByIdAndTenantId`로 조회 (테넌트 필터 전이라 직접 조건) → `ensureLoadable()` (파일 읽기 전, DEPRECATED면 409)
+1. `DatasetService.getOwned`(TenantContext 확인 → 테넌트 필터 기반 `findVisibleById`, FR-03)로 조회 → `ensureLoadable()` (파일 읽기 전, DEPRECATED면 409)
 2. 1차 읽기: UTF-8 엄격 디코딩, BOM 제거, 헤더 검증(빈 값, 200자, 대소문자 무시 중복), 행마다 값 개수 검증, 컬럼별 타입 판단. DB에 쓰지 않는다
 3. std_name 변환 → `clearColumns` → `flush` → `addColumn` → `flush`
 4. `DELETE FROM data_row WHERE dataset_id = ?`
@@ -67,7 +67,7 @@
 - 단위: `DatasetTest` 21, `DatasetStatusTest` 9(3×3 전이 전체), `DatasetColumnTest` 19, `ColumnTypeInferrerTest` 23, `StdNameConverterTest` 23
 - `DatasetRepositoryTest` 11: DB 기본값, 이름 UNIQUE(대소문자 무시), cascade 저장·정렬, orphanRemoval, 컬럼 UNIQUE 2종, `lock_version` 증가, FK
 - `DataRowJdbcRepositoryTest` 6: 배치 적재, JSON·FK·PK 제약, 데이터셋별 삭제, **rewrite 적용 확인**(1,000행 → `Com_insert` 1~5)
-- `DatasetUploadServiceTest` 15 (PUBLISHED 재업로드 상태 유지·버전 +1, DEPRECATED 409 + 기존 데이터 유지 포함. @Transactional 없이 실제 커밋, batch-size 2): 타입·std_name·따옴표/쉼표/줄바꿈 값, 재업로드 교체·버전 증가, 값 개수 불일치 400 + 기존 데이터 유지, **적재 도중 실패 시 전체 롤백**, BOM, EUC-KR 400, 빈 파일·헤더만·빈 헤더·중복 헤더·깨진 따옴표 400, 헤더 200/201자, 다른 테넌트·없는 ID 404
+- `DatasetUploadServiceTest` 16 (FR-03: TenantContext 없으면 실패 1개 추가, 호출은 `TenantContext.callAs`로 감쌈. PUBLISHED 재업로드 상태 유지·버전 +1, DEPRECATED 409 + 기존 데이터 유지 포함. @Transactional 없이 실제 커밋, batch-size 2): 타입·std_name·따옴표/쉼표/줄바꿈 값, 재업로드 교체·버전 증가, 값 개수 불일치 400 + 기존 데이터 유지, **적재 도중 실패 시 전체 롤백**, BOM, EUC-KR 400, 빈 파일·헤더만·빈 헤더·중복 헤더·깨진 따옴표 400, 헤더 200/201자, 다른 테넌트·없는 ID 404
   - flush 한 줄을 지우면 재업로드 테스트가 `Duplicate entry '1-대여소명'`으로 실패하는 것을 확인함
 - `DatasetControllerTest` 21: 생성 7 + 업로드 6(OWNER/ADMIN 200, VIEWER 403, 401, 다른 테넌트 404, 빈 파일·파트 누락·형식 오류 400) + 상태 전이 8(OWNER/ADMIN 공개·폐기, VIEWER 403, 401, 다른 테넌트·없는 ID 404, 허용 안 된 전이 409, 0행 공개 409, DEPRECATED 업로드 409)
 - 12/17 결함 주입 확인: 업로드 서비스의 `ensureLoadable()` 호출을 지우면 서비스·컨트롤러 테스트 2개가 실패
@@ -78,12 +78,12 @@
 
 - [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
-- [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)** — FR-03 테넌트 필터 적용 후 진행
+- [ ] **데이터셋 목록 API + N+1 재현·해결 (NFR-02)** — FR-03 테넌트 필터 적용됨 (12/17), 이제 진행 가능
   - `default_batch_fetch_size: 100`이 전역으로 켜져 있어 그대로는 N+1이 안 보인다. 재현할 때 잠깐 끄고 전후 쿼리 수를 측정
   - 12/17 결정으로 필터(FR-03)를 먼저 만든다. 목록 쿼리는 tenantId 조건을 직접 걸지 않고 필터 기반으로 작성한다
-- [ ] 단건 조회 API: 테넌트 필터(FR-03) 이후
+- [ ] 단건 조회 API: `DatasetService.getOwned` 재사용 (FR-03 적용됨)
 - [ ] `@Version` 실제 경쟁(동시 수정) 테스트: 동시 업로드·동시 공개 포함. 지금은 409 처리기만 있다
-- [ ] 테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토
+- [x] ~~테넌트 필터(FR-03) 적용 후 `findByIdAndTenantId` → 필터 기반으로 바꿀지 검토~~ → 12/17 `findVisibleById`(JPQL, 필터 기반)로 교체. 자세한 내용은 `tenant-isolation.md`
 
 ## 결정사항
 
@@ -120,7 +120,7 @@
 - 테이블: `dataset`, `dataset_column` (V3), `data_row` (V4)
 - `src/main/resources/db/migration/V3__create_dataset_and_column.sql`, `V4__create_data_row.sql`
 - `src/main/java/com/datagate/dataset/domain/` (`Dataset`, `DatasetColumn`, `DatasetStatus`, `ColumnDataType`, `ColumnTypeInferrer`, `StdNameConverter`)
-- `src/main/java/com/datagate/dataset/infra/` (`DatasetRepository`: `existsByTenantIdAndName`, `findByIdAndTenantId` / `DataRowJdbcRepository`)
+- `src/main/java/com/datagate/dataset/infra/` (`DatasetRepository`: `existsByTenantIdAndName`, `findVisibleById`(FR-03) / `DataRowJdbcRepository`)
 - `src/main/java/com/datagate/dataset/application/` (`DatasetService`, `DatasetUploadService`, `DatasetUploadResult`, `CsvInput`)
 - `src/main/java/com/datagate/dataset/api/DatasetController.java`, `api/dto/` (`DatasetCreateRequest`, `DatasetCreateResponse`, `DatasetUploadResponse`)
 - 다른 기능 파일을 승인받고 수정함 (12/17): `build.gradle`(commons-csv, perfTest), `application.yml`(multipart 50MB, rewrite, `datagate.upload.batch-size`), `common/error/GlobalExceptionHandler`(413, 409, multipart 400), `common/error/InvalidStateException`(새 파일, FR-05)
@@ -129,7 +129,7 @@
 
 ## 주의사항
 
-- 테넌트 필터(FR-03)가 아직 없다. Dataset을 조회하는 곳은 tenantId 조건을 직접 걸고, 이유를 주석과 PR에 쓴다. `DataRowJdbcRepository`는 JPA가 아니라서 필터가 생겨도 걸리지 않는다. 호출 전에 데이터셋 소유를 확인해야 한다
+- 테넌트 필터(FR-03)가 적용됐다 (`tenant-isolation.md`). Dataset 단건 조회는 `DatasetService.getOwned`를 쓴다. `findById`는 필터가 걸리지 않으므로 쓰지 않는다. 업로드·공개·폐기 서비스는 `tenantId` 인자 없이 TenantContext로 동작하고, 서비스를 직접 부르는 테스트는 `TenantContext.callAs`로 감싼다. `DataRowJdbcRepository`는 JPA가 아니라서 필터가 걸리지 않는다. `getOwned`로 소유를 확인한 id만 넘긴다
 - `datasetVersion`(업무 버전)과 `lockVersion`(JPA 낙관적 락)을 섞지 않는다. 데이터 교체 시 올리는 것은 `datasetVersion`이고, `completeLoad`만 올린다
 - 상태(`status`)는 setter로 바꾸지 않는다. `publish()`·`deprecate()`로만 바꾸고, 허용 전이 표는 `DatasetStatus.canTransitionTo` 한곳에만 둔다
 - 업로드 서비스의 `ensureLoadable()`은 파일을 읽고 기존 행을 지우기 전에 불러야 한다

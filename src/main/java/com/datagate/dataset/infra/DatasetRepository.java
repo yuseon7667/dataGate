@@ -2,9 +2,17 @@ package com.datagate.dataset.infra;
 
 import com.datagate.dataset.domain.Dataset;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
+/**
+ * 테넌트 필터(FR-03)는 트랜잭션이 시작되거나 참여할 때 켜진다. 인터페이스에 선언한 쿼리 메서드는 Spring Data가
+ * 트랜잭션을 걸지 않아 서비스 트랜잭션 밖에서 부르면 필터가 꺼진 채 실행되므로, 타입에 readOnly 트랜잭션을 건다.
+ */
+@Transactional(readOnly = true)
 public interface DatasetRepository extends JpaRepository<Dataset, Long> {
 
     /**
@@ -15,8 +23,11 @@ public interface DatasetRepository extends JpaRepository<Dataset, Long> {
     boolean existsByTenantIdAndName(Long tenantId, String name);
 
     /**
-     * 요청자 테넌트의 데이터셋만 찾는다. 다른 테넌트의 데이터셋이면 비어 있다(호출 쪽에서 404).
-     * 테넌트 필터(FR-03, 12/17)가 생기기 전이라 tenantId 조건을 직접 건다. 필터 적용 후 findById로 바꿀 수 있다.
+     * 현재 테넌트(TenantContext)의 데이터셋만 찾는다. 다른 테넌트의 데이터셋이면 비어 있다(호출 쪽에서 404).
+     *
+     * <p>tenantId 조건을 직접 걸지 않고 테넌트 필터(FR-03)에 맡긴다. 직접 조건이 있으면 필터가 고장 나도 격리 테스트가 통과해
+     * 필터를 검증할 수 없다. findById(em.find)는 필터가 걸리지 않아 쓰지 않고, 필터가 걸리는 JPQL로 조회한다.
      */
-    Optional<Dataset> findByIdAndTenantId(Long id, Long tenantId);
+    @Query("select d from Dataset d where d.id = :id")
+    Optional<Dataset> findVisibleById(@Param("id") Long id);
 }
