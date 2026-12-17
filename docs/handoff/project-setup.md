@@ -1,6 +1,6 @@
 # 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
 
-- 기준일: 2026-12-17 (main `9d56019`, FR-03 PR #22 머지 반영)
+- 기준일: 2026-12-17 (main `f852718`, NFR-02 PR #25 머지 반영)
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
@@ -21,6 +21,8 @@
       - `spring.datasource.hikari.data-source-properties.rewriteBatchedStatements: true`: MySQL 드라이버가 batchUpdate를 여러 행짜리 INSERT 한 문장으로 묶는다. URL이 아니라 여기 둬서 local·prod·Testcontainers 모두 적용
       - `spring.servlet.multipart.max-file-size` / `max-request-size: 50MB` (기본 1MB)
       - `datagate.upload.batch-size: 5000` (data_row 배치 크기. 처음 1,000에서 측정 후 5,000으로 바꿈)
+    - 12/17 추가 (NFR-02, 승인받음)
+      - `spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch: true`: 컬렉션 fetch join + 페이징이 메모리 페이징으로 바뀌면 경고 대신 예외
   - `application-local.yml`: docker compose의 MySQL·Redis, 접속 정보와 `JWT_SECRET`은 환경변수(.env), p6spy 로그 켬
   - `application-prod.yml`: 모든 접속 정보를 환경변수로만 받음. 실제 값 없음
   - `src/test/resources/application-test.yml`: DB·Redis는 Testcontainers가 주입, 테스트 전용 고정 JWT 키
@@ -90,7 +92,8 @@
 
 - Windows에서 커밋하면 `gradlew` 실행 권한이 빠질 수 있다. `git update-index --chmod=+x gradlew`로 고쳤다 (CI `Permission denied`)
 - 통합 테스트는 Docker Desktop이 켜져 있어야 한다. 꺼져 있으면 `DockerClientProviderStrategy` 예외로 전부 실패한다
-- `default_batch_fetch_size: 100`이 전역으로 켜져 있어서, 12/14 N+1 재현 때는 잠깐 꺼야 전후 비교가 된다
+- `default_batch_fetch_size: 100`이 데이터셋 목록 N+1 해결책이다 (NFR-02, 쿼리 2 + N → 3). 지우거나 낮추면 `DatasetListQueryCountTest`가 잡는다. N+1 재현은 설정 파일이 아니라 `DatasetListNPlusOneTest`처럼 테스트 컨텍스트 properties로 낮춘다
+- `hibernate.query.fail_on_pagination_over_collection_fetch: true`라서 메모리 페이징이 생기는 쿼리(컬렉션 fetch join + 페이징 중 서브쿼리로 못 내리는 경우)는 예외가 난다. Hibernate 7.4 + MySQL은 보통 derived table로 DB 페이징한다 (`DatasetListFetchStrategyTest`)
 - `ddl-auto: validate`라서 엔티티만 바꾸고 마이그레이션을 빠뜨리면 앱과 모든 통합 테스트가 시작 단계에서 실패한다. 이미 적용된 V 파일은 고치지 말고 새 버전을 추가한다
 - `com.datagate.study` 코드를 main에 섞으면 `study_member` 테이블이 없어 validate가 실패한다
 - `application-test.yml`의 JWT 키는 테스트 전용 고정값이다. local·prod에 복사하지 않는다
