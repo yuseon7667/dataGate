@@ -57,7 +57,7 @@
 ## 남은 것
 
 - [x] 커밋·PR #22 (`FR-03 테넌트 필터로 데이터 격리`, Closes #3). 머지 후 이 문서의 PR 상태 갱신
-- [ ] `applyToLoadByKey` 적용 여부 결정 (아래 결정 대기)
+- [x] `applyToLoadByKey` 적용 여부 결정 → false 유지 (12/17, 결정사항)
 - [x] 다른 기능 handoff 반영 (12/17): `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터), `dataset.md`, `member-roles.md`
 - [x] CLAUDE.md "테넌트 격리" 규칙에 필터가 안 걸리는 경로와 새 엔티티 규칙 추가 (12/17 승인·반영)
 - [ ] 나중에 정할 것
@@ -78,14 +78,15 @@
 | 12/17 | 업로드·공개·폐기 서비스에서 `tenantId` 인자 제거 | 조회에 쓰이지 않는 인자가 남으면 그 값으로 거른다고 오해한다 |
 | 12/17 | `@FilterDef`는 엔티티가 아니라 `common/tenant/package-info.java` | Member가 Dataset에 묶이지 않게. Boot 엔티티 스캔이 package-info를 읽는 것을 필터 동작 테스트로 확인 |
 | 12/17 | 리포지토리 인터페이스에 `@Transactional(readOnly = true)` | 인터페이스에 선언한 쿼리 메서드는 Spring Data가 트랜잭션을 안 건다 → 서비스 밖에서 부르면 필터가 꺼진 채 실행됨 (`TenantFilterTest`가 처음 실패해서 발견). `save`는 영향 없음을 전체 테스트로 확인 |
+| 12/17 | `@FilterDef(applyToLoadByKey)`는 기본값 **false로 둔다**. `findById`는 규칙(CLAUDE.md, `findVisibleById` 사용)으로 막는다 | 인큐베이팅 API. 지금 테넌트 엔티티를 `findById`로 조회하는 곳이 없다. 2개월 차 Breaker의 "`findById`로 바꿔 격리 깨기" 결함 주입 소재로 쓴다 |
 
-### 결정 대기: `@FilterDef(applyToLoadByKey = true)`
+### 참고: `@FilterDef(applyToLoadByKey = true)` (12/17 검토, 적용 안 함)
 - Hibernate 7.4 `@FilterDef`에 `applyToLoadByKey` 속성이 있다 (기본 false, `@Incubating`)
   - javadoc: "Specifies that the filter should be applied to operations which fetch an entity by its identifier"
   - 켜면 `findById`/`em.find`와 `@ManyToOne` 로딩에도 필터가 걸린다. 걸러지는 to-one 연관이 생기면 `EntityFilterException`
 - 장점: 실수로 `findById`를 써도 막힌다
 - 단점: 인큐베이팅 API라 바뀔 수 있다. 필터 안 걸리는 경로가 줄어드는 대신 동작이 더 암묵적이 된다
-- 현재는 기본값(false)이고, 학습 테스트 `findByIdIsNotFiltered`가 이 상태를 고정한다. 켜면 이 테스트의 기대값이 바뀐다
+- 기본값(false)을 유지한다. 학습 테스트 `findByIdIsNotFiltered`가 이 상태를 고정한다. 나중에 켜면 이 테스트의 기대값을 바꾼다
 
 ## 관련 파일 / 테이블
 
