@@ -59,7 +59,7 @@
 - [ ] 커밋·PR (`FR-03 테넌트 필터로 데이터 격리`), 이슈 #3 닫기
 - [ ] `applyToLoadByKey` 적용 여부 결정 (아래 결정 대기)
 - [ ] 다른 기능 handoff 반영 확인: `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터)
-- [ ] CLAUDE.md "테넌트 격리" 규칙에 필터 우회 경로 목록 추가 제안 (승인 대기)
+- [x] CLAUDE.md "테넌트 격리" 규칙에 필터가 안 걸리는 경로와 새 엔티티 규칙 추가 (12/17 승인·반영)
 - [ ] 나중에 정할 것
   - FR-06 `api_application`: 다른 테넌트 회원이 신청하는 구조라 단순 `tenant_id` 필터가 맞지 않을 수 있다
   - FR-08 Open API: API 키 요청에서 TenantContext를 무엇으로 채울지
