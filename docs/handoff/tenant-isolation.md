@@ -61,7 +61,7 @@
 - [x] 다른 기능 handoff 반영 (12/17): `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터), `dataset.md`, `member-roles.md`
 - [x] CLAUDE.md "테넌트 격리" 규칙에 필터가 안 걸리는 경로와 새 엔티티 규칙 추가 (12/17 승인·반영)
 - [ ] 나중에 정할 것
-  - FR-06 `api_application`: 다른 테넌트 회원이 신청하는 구조라 단순 `tenant_id` 필터가 맞지 않을 수 있다
+  - FR-06 `api_application`: 다른 테넌트 회원이 신청하는 구조라 단순 `tenant_id` 필터가 맞지 않을 수 있다 → 12/17 결정: 두 테넌트 컬럼 기반 필터 (`api-application.md` 결정사항 ②)
   - FR-08 Open API: API 키 요청에서 TenantContext를 무엇으로 채울지
   - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
 
