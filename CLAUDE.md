@@ -38,7 +38,7 @@ docker compose up -d     # 로컬 MySQL·Redis
 com.datagate
 ├─ tenant / member       # 테넌트, 회원, 역할(OWNER/ADMIN/VIEWER)
 ├─ dataset               # Dataset, DatasetColumn, DataRow, CSV 적재
-├─ application / apikey  # 활용 신청, API 키 발급·만료·폐기
+├─ apiapplication / apikey  # 활용 신청, API 키 발급·만료·폐기 (application은 계층 이름과 겹쳐 apiapplication)
 ├─ openapi               # 외부 조회 API, API 키 인증 필터, rate limit
 ├─ export                # ExportJob, 비동기 다운로드 worker
 └─ common                # 보안, 예외 처리, 테넌트 필터, 공통 설정
