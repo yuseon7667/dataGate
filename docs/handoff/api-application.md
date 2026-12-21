@@ -1,11 +1,12 @@
-# 활용 신청·API 키 (FR-06 완료, FR-07 발급 완료 · 폐기·만료 스케줄러 남음)
+# 활용 신청·API 키 (FR-06·FR-07 완료)
 
-- 기준일: 2026-12-21 (main `d0689d2`)
+- 기준일: 2026-12-21 (main `585b70b`)
 - 관련 PR
   - [#31](https://github.com/yuseon7667/dataGate/pull/31) FR-06 활용 신청·승인·반려 — 머지됨 (squash, 12/20)
   - [#33](https://github.com/yuseon7667/dataGate/pull/33) FR-06 승인 시 데이터셋 상태 확인·신청 사유 길이 제한 (패키지 이름 변경 포함) — 머지됨 (12/21)
   - [#35](https://github.com/yuseon7667/dataGate/pull/35) FR-07 API 키 발급 — 머지됨 (12/21)
-- 이슈: [#6](https://github.com/yuseon7667/dataGate/issues/6) [FR-06] — **닫힘** (#35). [#7](https://github.com/yuseon7667/dataGate/issues/7) [FR-07] — 열림 (폐기·만료 스케줄러 PR B에서 닫는다)
+  - [#37](https://github.com/yuseon7667/dataGate/pull/37) FR-07 API 키 폐기·만료 스케줄러 — 머지됨 (12/21)
+- 이슈: [#6](https://github.com/yuseon7667/dataGate/issues/6) [FR-06] — **닫힘** (#35). [#7](https://github.com/yuseon7667/dataGate/issues/7) [FR-07] — **닫힘** (#37)
 - 일정 (Notion ①): 12/19 신청·승인·반려 API, 키 발급 (FR-06, FR-07) / 12/20 키 만료·폐기, 만료 스케줄러, 동시 승인 낙관적 락 테스트, 회고
 - 12/18은 일정이 비어 있다 (FR-03 격리 테스트를 12/17에 끝냄)
 
@@ -81,17 +82,30 @@
 - 결함 주입: `<=`→`<`, `ApiKey` `@Filter` 제거, 원문을 key_hash에 저장, UNIQUE(application_id) 제거(3/3 실패) → 모두 테스트가 잡음
 - 전체 `./gradlew test` 383개 통과, JaCoCo 라인 97.2% (923/950)
 
+### FR-07 PR B: API 키 폐기·만료 스케줄러 (PR #37, 12/21 머지)
+- 폐기 API `POST /api/applications/{id}/api-key/revoke`: 소유 테넌트 OWNER·ADMIN만 (결정 ③, 신청자는 폐기 불가)
+  - 200 + 신청·키 요약(REVOKED), `revoked_at` 기록. 제3 테넌트·키 미발급 404, 신청 테넌트 403, 이미 REVOKED·EXPIRED 409 `INVALID_STATE`
+  - `ApiKey.revoke(now)`: ACTIVE에서만. 시각상 만료됐지만 아직 ACTIVE인 키도 폐기 허용 (결정 Q)
+  - 순서는 승인과 같다: `getReviewable`(404·403) → `ApiKeyService.revoke`(404·409)
+- 만료 스케줄러 `ApiKeyExpiryScheduler`: cron `datagate.api-key.expire-cron`(기본 `"0 0 * * * *"`, 1시간), 테스트 프로필은 `"-"`로 끔 (결정 R)
+  - `ApiKeyRepository.expireOverdue(now)`: 벌크 UPDATE `ACTIVE and expires_at <= now` → EXPIRED. REVOKED는 그대로, 다시 돌려도 결과가 같다
+  - `ApiKeyService.expireOverdue`는 TenantContext가 있으면 `IllegalStateException` (모든 테넌트 대상이라 필터가 꺼져 있어야 함)
+  - `common/config/SchedulingConfig`(`@EnableScheduling`) 신규 — 공통 설정
+- 테스트 +15
+  - 단위 3 (`ApiKeyTest`)
+  - 통합 6: 폐기 권한, 키 미발급, 두 번 폐기, 목록에 REVOKED, 폐기 후 재신청
+  - `ApiKeyExpiryTest` 6: 정각 경계, REVOKED 유지, 여러 테넌트와 멱등, TenantContext 거부, 스케줄러 호출, cron 꺼짐
+- 결함 주입: `revoke` ACTIVE 확인 제거(2 실패), 벌크 UPDATE `<=`→`<`(1 실패), 폐기 소유 테넌트 확인 제거(1 실패)
+- 전체 `./gradlew test` 398개 통과, JaCoCo 라인 97.2% (948/975). cron이 실제 시각에 도는지는 확인하지 않음 (사용자 판단으로 생략)
+
 ## 남은 것
 
 - [x] 학습 테스트로 결정 ② 필터 조건 확인 (L1~L3 통과)
 - [x] PR 1 `FR-06 활용 신청·승인·반려` (#31 머지)
 - [x] PR #31에서 확인 요청한 4개 결정·반영 (12/21, #33. 결정사항 G~J)
 - [x] FR-07 PR A `FR-07 API 키 발급` (#35 머지, 이슈 #6 닫힘)
-- [ ] FR-07 PR B `FR-07 API 키 폐기·만료 스케줄러` (계획 필요) → 이슈 #7 닫기
-  - 폐기 API: 소유 테넌트 OWNER·ADMIN (결정 ③). `ApiKey.revoke(now)` 도메인 메서드, ACTIVE에서만
-  - `@Scheduled` 만료 스케줄러: `expires_at ≤ now`인 ACTIVE → EXPIRED. `@EnableScheduling`이 아직 없다 (common 설정 추가 필요 → 먼저 확인)
-  - 재신청 규칙 "APPROVED + 키 폐기 → 201"을 실제 폐기 API로 확인하는 통합 테스트 (지금은 상태를 DB에서 바꿔 확인)
-- [ ] "만료 키는 401" 확인은 12/21 `/open-api/**` 인증 필터 때. FR-07에서는 도메인·서비스 판정까지
+- [x] FR-07 PR B `FR-07 API 키 폐기·만료 스케줄러` (#37 머지, 이슈 #7 닫힘)
+- [ ] FR-08 Open API에 넘길 것: **만료·폐기 키는 401**. 키는 `ApiKeyGenerator.hash(원문)`으로 `key_hash`(UNIQUE)를 찾고 `ApiKey.isUsable(now)`로 판정한다 (상태가 아니라 시각 기준이라 스케줄러 전이어도 정확). 인증 필터에는 TenantContext가 없으니 해시로 찾는 쿼리를 새로 만들고 필터 우회 이유를 적는다
 - [ ] FR-08 Open API에 넘길 것: **호출할 때마다 데이터셋이 PUBLISHED인지 확인**한다. 승인 시 확인(결정 I)은 승인 직후의 폐기까지 막지 못한다
 - [x] `tenant-isolation.md` "나중에 정할 것"의 FR-06 항목을 완료로 갱신 (12/20)
 
@@ -130,6 +144,9 @@
 | 12/21 | N. `api_key`에 `owner_tenant_id`·`applicant_tenant_id` 비정규화, api_application과 같은 필터 | 결정 ②와 같은 방식. 인덱스를 타고 학습 테스트로 검증된 조건. FR-08 인증은 TenantContext 없이 `key_hash`로 찾아 영향 없음 |
 | 12/21 | O. 키 형식 `dg_<식별 8자>_<비밀 43자>`, SHA-256 hex 저장 (bcrypt 아님) | 긴 난수라 사전 대입이 무의미. 같은 키면 같은 해시여야 `key_hash` UNIQUE로 바로 찾는다(FR-08) |
 | 12/21 | P. FR-07을 PR A(발급) → PR B(폐기·만료 스케줄러)로 나눈다 | 한 번에 작게 |
+| 12/21 | Q. 폐기는 소유 테넌트 OWNER·ADMIN만, ACTIVE에서만. 시각상 만료된 ACTIVE 키도 폐기 허용 | 결과가 같은 "쓸 수 없음"이라 해가 없고, 관리자에게 이유를 알기 어려운 409를 주지 않는다 |
+| 12/21 | R. 만료 스케줄러는 1시간 주기 벌크 UPDATE, 중복 실행 방지(ShedLock 등) 없음, 테스트는 cron `"-"` | 사용 가능 판단은 `expires_at`이라 스케줄러는 상태 표시용. 같은 UPDATE는 여러 번 해도 결과가 같다 |
+| 12/21 | S. 폐기와 만료가 동시에 닿아도 `@Version`을 두지 않는다 | REVOKED·EXPIRED 둘 다 쓸 수 없는 키이고 재신청 판단도 같다. ERD에 없는 컬럼이 늘어난다 |
 
 ### 재신청 규칙
 
@@ -141,7 +158,7 @@
 | APPROVED + 키 아직 안 받음 | **409** (발급받으면 된다) | FR-07 A ✅ |
 | APPROVED + 키 사용 가능 (ACTIVE이고 만료 전) | **409** | FR-07 A ✅ |
 | APPROVED + 키 만료 (30일 지남) | 201, 새 신청. 만료는 상태값이 아니라 `expires_at`과 현재 시각으로 판단 (스케줄러 전이어도) | FR-07 A ✅ |
-| APPROVED + 키 폐기(REVOKED)·EXPIRED | 201, 새 신청 | FR-07 A ✅ (폐기 API 경로 테스트는 PR B) |
+| APPROVED + 키 폐기(REVOKED)·EXPIRED | 201, 새 신청 | FR-07 A ✅, 폐기 API 경로 B ✅ |
 
 ### 아직 안 정한 것
 
@@ -159,13 +176,14 @@
 - 테스트 `src/test/java/com/datagate/apiapplication/`
   - `domain/ApiApplicationTest`, `infra/ApiApplicationFilterLearningTest`
   - `api/ApiApplicationIntegrationTest`, `application/ApiApplicationConcurrencyTest`
-- 다른 기능 코드는 바꾸지 않았다. `ApiApplicationService`가 `dataset.infra.DatasetRepository`를 읽기만 한다 (결정 I)
+- 다른 기능 코드: `ApiApplicationService`가 `dataset.infra.DatasetRepository`를 읽기만 한다 (결정 I). 공통 설정은 FR-07 PR B에서 `common/config/SchedulingConfig`만 추가했다
 - `src/main/java/com/datagate/apikey/` (FR-07)
   - `domain/ApiKey`, `domain/ApiKeyStatus`, `domain/ApiKeyGenerator`
-  - `application/ApiKeyService`, `application/IssuedApiKey`, `infra/ApiKeyRepository`
+  - `application/ApiKeyService`(issue·revoke·expireOverdue), `application/ApiKeyExpiryScheduler`, `application/IssuedApiKey`, `infra/ApiKeyRepository`
+  - 공통 설정: `common/config/SchedulingConfig`, `application.yml`·`application-test.yml`의 `datagate.api-key.expire-cron`
   - apiapplication 쪽: `application/ApplicationView`, `api/dto/IssuedApiKeyResponse`
   - 의존 방향은 apiapplication → apikey (apikey는 신청을 ID로만 안다)
-- 테스트: `apikey/domain/ApiKeyGeneratorTest`, `ApiKeyTest`, `apikey/application/IssuedApiKeyTest`,
+- 테스트: `apikey/domain/ApiKeyGeneratorTest`, `ApiKeyTest`, `apikey/application/IssuedApiKeyTest`, `apikey/application/ApiKeyExpiryTest`,
   `apiapplication/infra/ApiKeyFilterAndReapplyQueryTest`, `apiapplication/application/ApiApplicationListQueryCountTest`
 
 ## 주의사항
@@ -177,4 +195,5 @@
 - API 키 원문은 저장·로그 금지. 발급 응답에서 1회만. 원문을 담는 타입(`GeneratedApiKey`, `IssuedApiKey`, `IssuedApiKeyResponse`)은 `toString`에서 가린다. 새로 만들 때도 같게
 - 재신청 판단(`countInProgress`)과 `ApiKey.isUsable`의 만료 기준(정각부터 만료)을 바꿀 때는 둘을 같이 바꾼다
 - MySQL `DATETIME`은 초 단위로 반올림된다. 시각 경계 테스트는 엔티티 값이 아니라 DB에 저장된 값을 기준으로 잡는다
+- 만료 처리(`ApiKeyService.expireOverdue`)는 TenantContext 없이 부른다. 요청 처리 중(TenantContext 있음)에 부르면 거부된다
 - GitHub 이슈 #9·#10이 둘 다 `[FR-09] 사용량 제한`이다. FR-10(#11)과 별개로 중복 이슈로 보인다 — 정리할지 사용자 확인 필요
