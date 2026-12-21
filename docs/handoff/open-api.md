@@ -40,10 +40,34 @@
 - 결함 주입: `isUsable` 필터 제거(3 실패), 키 데이터셋 확인 제거(1 실패), `status = 'PUBLISHED'` 조건 제거(1 실패) → 모두 잡음
 - 전체 `./gradlew test` 410개 통과, JaCoCo 라인 97.4% (1038/1066)
 
+### PR B: rows 조회 필터·커서 페이징 (구현·테스트 완료, 커밋 전, 브랜치 `feat/fr-08-open-api-rows`)
+- 학습 테스트 `JsonValueComparisonLearningTest` 7 (계획 확정 전에 먼저 실행): JSON_UNQUOTE 결과는 `utf8mb4_bin`이고 대소문자는 구분하지만 **PAD SPACE라 뒤 공백을 무시**한다 → `COLLATE utf8mb4_0900_bin`(NO PAD)으로 정확히 비교 (결정 B-I)
+- API `GET /open-api/v1/datasets/{datasetId}/rows?filter.{std_name}=값&size=&cursor=`
+  - 200 `{datasetId, datasetVersion, rows[{rowNo, values{std_name: 값}}], size, hasNext, nextCursor}`. values는 컬럼 순서, nextCursor는 마지막 페이지에서 null
+  - 400 `INVALID_INPUT`: 알 수 없는 파라미터, 같은 이름 중복, 없는 컬럼, 빈 컬럼명, size 범위 밖·숫자 아님, cursor 형식
+  - 404: 키의 데이터셋 아님·PUBLISHED 아님 (**400보다 먼저** 확인), 409 `CURSOR_EXPIRED`: 커서 버전 ≠ 현재 버전
+- `openapi/api/RowQueryParams`: 파라미터 해석 (`filter.` 접두사, size, cursor 외 400)
+- `openapi/domain/RowCursor`: Base64URL `v{version}:{lastRowNo}`, 64자 제한, 버전·행 번호 1 이상
+- `openapi/domain/RowFilters`: std_name → 값, `requireKnown(컬럼 목록)`
+- `openapi/infra/DataRowQuery` (JdbcTemplate): `dataset_id = ? AND row_no > ?` + 필터마다 `JSON_UNQUOTE(JSON_EXTRACT(payload, ?)) = ? COLLATE utf8mb4_0900_bin` + `ORDER BY row_no LIMIT size+1`. 경로는 `$."std_name"`, 경로·값 모두 파라미터
+- `OpenApiDatasetService.rows`: 같은 클래스에 추가해 `findAccessible`(404) 한 곳을 공유. readOnly 트랜잭션 안에서 버전과 행을 같은 스냅샷으로 읽는다. 쿼리 3개(데이터셋·컬럼·행)
+- 테스트 +49
+  - 단위: `RowCursorTest` 21, `RowQueryParamsTest` 5 (RowFilters 포함)
+  - 학습 7
+  - `OpenApiRowsIntegrationTest` 16 (6행 데이터: 대소문자 다른 행, 뒤 공백 행, 빈 칸 포함)
+    - 기본 size 전체, size 2로 끝까지([1,2][3,4][5,6], 딱 맞는 마지막 페이지 hasNext=false), 컬럼 순서
+    - 필터 정확 일치, AND, 필터 + 페이징, 빈 값, 0행·SQL 조각 값, 다른 데이터셋 행 안 섞임
+    - 400 파라미터·size 경계(1·1000 / 0·1001·-1·문자·빈 값)·cursor 위조, 재업로드 뒤 409 후 새 버전 조회
+    - 404·401·폐기 404, 404가 400보다 먼저, 쿼리 수 3 고정(필터 유무)
+- 쿼리 수는 테스트 지원 `openapi/support/JdbcStatementCounter`(p6spy `SimpleJdbcEventListener` 빈)로 센다. Hibernate Statistics는 JdbcTemplate을 세지 못한다. p6spy는 이미 의존성에 있고 새 라이브러리 없음
+- 테스트 지원 `openapi/support/OpenApiFixture`: 가입·공개·신청·승인·발급·정리. PR A의 `OpenApiAuthIntegrationTest`는 자체 helper 그대로 둠
+- 결함 주입: `dataset_id` 조건 제거(8 실패), `row_no >` → `>=`(2), 허용 목록 검증 제거(1), 커서 버전 확인 제거(1), COLLATE 제거(3) → 모두 잡음
+- 전체 `./gradlew test` 459개 통과, JaCoCo 라인 97.5% (1160/1190)
+
 ## 남은 것
 
 - [x] PR A [#39](https://github.com/yuseon7667/dataGate/pull/39) 머지 (12/21, `128af75`). 이슈 #8은 PR B에서 닫는다
-- [ ] PR B
+- [ ] PR B 커밋·PR 생성 (사용자 확인 후, `Closes #8`)
 - [ ] 끝나면 `api-application.md`(넘길 것 2개), `tenant-isolation.md`(나중에 정할 것), `dataset.md`(재업로드 정책) 갱신
 
 ## 결정사항
@@ -62,6 +86,16 @@
 | 12/21 | 10. Open API용 Dataset 필터 우회 쿼리는 **openapi 패키지의 새 클래스** `OpenApiDatasetQuery`(JdbcTemplate). 모든 쿼리에 `status = 'PUBLISHED'` | apiapplication 코드를 바꾸지 않고 openapi → apiapplication 의존을 만들지 않는다. 상태 확인과 조회를 한 쿼리로. 우회 경로는 `PublishedDatasetQuery`(카탈로그·신청)와 이것 2곳 |
 | 12/21 | 11. PR A의 조회 API는 데이터셋 메타 `GET /open-api/v1/datasets/{datasetId}` (이름·버전·행 수·컬럼 stdName·dataType) | 이용자가 PR B 필터에 쓸 std_name을 여기서 안다 |
 
+| 12/21 | B-A. 필터 파라미터는 `filter.{std_name}=값` | `?{std_name}=`은 std_name이 `size`·`cursor`면 예약어와 겹친다. `filter[x]`는 대괄호를 인코딩하지 않으면 Tomcat이 거부할 수 있다 |
+| 12/21 | B-B. 커서는 서명하지 않는다 (Base64URL `v{version}:{lastRowNo}`) | 조작해도 키의 데이터셋 안에서 시작 위치만 바뀐다 |
+| 12/21 | B-C. size 기본 100, 최대 1000, 범위 밖 400 | 행 데이터는 작고 외부 이용자는 많이 가져간다 |
+| 12/21 | B-D. 알 수 없는 파라미터·같은 키 중복은 400 | 오타 필터를 조용히 무시하면 전체 행이 나가 결과를 오해한다 |
+| 12/21 | B-E. 커서 버전 불일치는 409 `CURSOR_EXPIRED` | 재업로드 뒤에는 처음부터 다시 조회해야 한다는 뜻을 코드로 구분 |
+| 12/21 | B-F. 커서는 위치만 기억한다 (필터를 바꿔도 막지 않음) | 단순하게. 결과가 이상하면 이용자 책임 |
+| 12/21 | B-G. 빈 값 필터 `filter.x=` 허용 (빈 칸인 행) | CSV 빈 칸은 `""`로 저장된다 |
+| 12/21 | B-H. 응답 `values`는 std_name → 값 객체, 컬럼 순서대로 | MySQL JSON은 키 순서를 바꿔 저장하므로 컬럼 ordinal 순서로 다시 맞춘다 |
+| 12/21 | B-I. 같음 비교에 `COLLATE utf8mb4_0900_bin`을 붙인다 → 대소문자·뒤 공백까지 정확히 같아야 일치 | 학습 테스트 `JsonValueComparisonLearningTest`: JSON_UNQUOTE 결과는 `utf8mb4_bin`(PAD SPACE)이라 그대로 두면 `'강남 '`이 `'강남'`과 일치한다. 0900_bin은 NO PAD |
+
 ### 아직 안 정한 것
 
 - 없음
@@ -70,13 +104,13 @@
 
 - 테이블: `api_key`(V6), `api_application`(V5), `dataset`·`dataset_column`(V3), `data_row`(V4). 스키마 변경 예정 없음
 - `src/main/java/com/datagate/openapi/`
-  - `domain/OpenApiPrincipal`
+  - `domain/OpenApiPrincipal`, `domain/RowCursor`, `domain/RowFilters`
   - `application/ApiKeyAuthenticator`, `application/OpenApiDatasetService`
-  - `infra/OpenApiKeyLookup`, `infra/OpenApiDatasetQuery` (둘 다 필터 우회 경로, 이유는 클래스 주석)
-  - `api/OpenApiSecurityConfig`, `api/ApiKeyAuthenticationFilter`, `api/ApiKeyAuthentication`, `api/OpenApiController`, `api/dto/OpenApiDatasetResponse`
+  - `infra/OpenApiKeyLookup`, `infra/OpenApiDatasetQuery`, `infra/DataRowQuery` (필터 우회·필터 없는 경로, 이유는 클래스 주석)
+  - `api/OpenApiSecurityConfig`, `api/ApiKeyAuthenticationFilter`, `api/ApiKeyAuthentication`, `api/OpenApiController`, `api/RowQueryParams`, `api/dto/OpenApiDatasetResponse`, `api/dto/RowPageResponse`
 - 공통: `common/config/SecurityConfig` 주석만 수정. 보안 체인은 openapi 패키지에 따로 둬서 common 코드는 바꾸지 않았다
 - 다른 기능 코드는 읽기만 한다: `apikey.domain.ApiKey`(`isUsable`), `ApiKeyGenerator.hash`, `apiapplication.domain.ApiApplication`(JPQL 조인)
-- 테스트: `src/test/java/com/datagate/openapi/` (`domain/OpenApiPrincipalTest`, `api/OpenApiAuthIntegrationTest`)
+- 테스트: `src/test/java/com/datagate/openapi/` (`domain/OpenApiPrincipalTest`, `domain/RowCursorTest`, `api/OpenApiAuthIntegrationTest`, `api/OpenApiRowsIntegrationTest`, `api/RowQueryParamsTest`, `infra/JsonValueComparisonLearningTest`, `support/OpenApiFixture`, `support/JdbcStatementCounter`)
 
 ## 주의사항
 
@@ -85,3 +119,6 @@
 - 데이터 조회에는 경로의 ID가 아니라 `OpenApiPrincipal.datasetId`(키의 데이터셋)를 넘긴다
 - Testcontainers MySQL의 `NOW()`는 UTC, 앱(JVM)은 KST다. 시각 경계 테스트는 SQL `NOW()` 대신 Java `LocalDateTime`을 파라미터로 넣는다
 - `ApiKeyAuthenticationFilter`, `OpenApiSecurityConfig`의 필터는 `@Component`로 만들지 않는다 (서블릿 필터로 중복 등록됨)
+- data_row 필터 비교에서 `COLLATE utf8mb4_0900_bin`을 빼지 않는다. 빼면 뒤 공백이 무시된다 (학습 테스트로 고정)
+- 행 조회 서비스에서 데이터셋 버전과 행은 같은 readOnly 트랜잭션에서 읽는다. 트랜잭션을 나누면 페이지에 두 버전이 섞일 수 있다
+- 성능: 필터가 있으면 데이터셋 행을 앞에서부터 훑으며 JSON을 비교한다. 조건에 맞는 행이 드물면 끝까지 읽는다. NFR-03 k6 측정 때 확인
