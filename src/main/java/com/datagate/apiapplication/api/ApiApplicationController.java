@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 활용 신청 조회·승인·반려 (FR-06)와 API 키 발급 (FR-07). 승인·반려는 데이터셋 소유 테넌트의 OWNER·ADMIN만 (결정 ③),
+ * 활용 신청 조회·승인·반려 (FR-06)와 API 키 발급·폐기 (FR-07). 승인·반려·키 폐기는 데이터셋 소유 테넌트의 OWNER·ADMIN만 (결정 ③),
  * 키 발급은 신청자 본인만.
  * 동작별 엔드포인트를 둬서 도메인 메서드(approve, reject)와 1:1로 맞춘다.
  */
@@ -66,6 +66,16 @@ public class ApiApplicationController {
     @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'VIEWER')")
     public IssuedApiKeyResponse issueKey(@AuthenticationPrincipal Jwt jwt, @PathVariable Long applicationId) {
         return IssuedApiKeyResponse.from(applicationService.issueKey(applicationId, MemberIds.of(jwt)));
+    }
+
+    /**
+     * API 키 폐기 (FR-07). 데이터셋 소유 테넌트의 OWNER·ADMIN만 (신청자는 폐기 불가).
+     * 제3 테넌트·키 미발급 404, 신청 테넌트 403, 이미 폐기·만료 처리됨 409. 응답은 신청과 키 요약(상태 REVOKED).
+     */
+    @PostMapping("/{applicationId}/api-key/revoke")
+    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN')")
+    public ApplicationResponse revokeKey(@PathVariable Long applicationId) {
+        return ApplicationResponse.from(applicationService.revokeKey(applicationId));
     }
 
     /** 반려. 사유 없음·500자 초과 400, 나머지는 승인과 같다. */

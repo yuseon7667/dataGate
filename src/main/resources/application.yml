@@ -33,6 +33,9 @@ spring:
 datagate:
   upload:
     batch-size: 5000   # data_row batchUpdate 한 번에 보낼 행 수. 로컬 측정(README) 기준. EC2에서 다시 재서 확인한다
+  api-key:
+    # 만료된 ACTIVE 키를 EXPIRED로 바꾸는 주기 (FR-07). 사용 가능 여부는 expires_at으로 판단하므로 상태 동기화용이라 1시간이면 충분하다
+    expire-cron: "0 0 * * * *"
 
 jwt:
   access-token-validity: 1h   # secret은 프로필별 파일에서 환경변수로 받는다

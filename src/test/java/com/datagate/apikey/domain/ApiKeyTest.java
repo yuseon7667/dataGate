@@ -1,5 +1,6 @@
 package com.datagate.apikey.domain;
 
+import com.datagate.common.error.InvalidStateException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,40 @@ class ApiKeyTest {
         assertThat(key.isUsable(EXPIRES.minusSeconds(1))).isTrue();
         assertThat(key.isUsable(EXPIRES)).isFalse();
         assertThat(key.isUsable(EXPIRES.plusSeconds(1))).isFalse();
+    }
+
+    @Test
+    @DisplayName("폐기: ACTIVE → REVOKED, 폐기 시각 기록, 이후 사용 불가")
+    void revoke() {
+        ApiKey key = newKey();
+        LocalDateTime now = ISSUED.plusDays(1);
+
+        key.revoke(now);
+
+        assertThat(key.getStatus()).isEqualTo(ApiKeyStatus.REVOKED);
+        assertThat(key.getRevokedAt()).isEqualTo(now);
+        assertThat(key.isUsable(now)).isFalse();
+    }
+
+    @Test
+    @DisplayName("시각상 만료됐지만 상태가 아직 ACTIVE인 키(스케줄러 전)도 폐기할 수 있다")
+    void revokeExpiredByTimeButActive() {
+        ApiKey key = newKey();
+
+        key.revoke(EXPIRES.plusDays(1));
+
+        assertThat(key.getStatus()).isEqualTo(ApiKeyStatus.REVOKED);
+    }
+
+    @Test
+    @DisplayName("이미 폐기된 키를 다시 폐기하면 409, 처음 폐기 시각은 그대로")
+    void revokeTwice() {
+        ApiKey key = newKey();
+        LocalDateTime first = ISSUED.plusDays(1);
+        key.revoke(first);
+
+        assertThatThrownBy(() -> key.revoke(ISSUED.plusDays(2))).isInstanceOf(InvalidStateException.class);
+        assertThat(key.getRevokedAt()).isEqualTo(first);
     }
 
     @Test

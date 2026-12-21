@@ -7,3 +7,8 @@ spring:
 # 테스트 전용 서명 키. 운영·로컬 키가 아니며, CI가 Secrets 없이 테스트를 돌릴 수 있게 고정값을 둔다.
 jwt:
   secret: test-only-jwt-secret-not-for-production-0123456789
+
+# 테스트에서는 스케줄러를 끈다 ("-" = 실행 안 함). 만료 처리는 테스트가 ApiKeyService.expireOverdue를 직접 부른다
+datagate:
+  api-key:
+    expire-cron: "-"
