@@ -1,10 +1,11 @@
-# 활용 신청·API 키 (FR-06 머지 완료, FR-07 남음)
+# 활용 신청·API 키 (FR-06 완료, FR-07 발급 완료 · 폐기·만료 스케줄러 남음)
 
-- 기준일: 2026-12-21 (main `7081bdd`)
+- 기준일: 2026-12-21 (main `d0689d2`)
 - 관련 PR
   - [#31](https://github.com/yuseon7667/dataGate/pull/31) FR-06 활용 신청·승인·반려 — 머지됨 (squash, 12/20)
   - [#33](https://github.com/yuseon7667/dataGate/pull/33) FR-06 승인 시 데이터셋 상태 확인·신청 사유 길이 제한 (패키지 이름 변경 포함) — 머지됨 (12/21)
-- 이슈: [#6](https://github.com/yuseon7667/dataGate/issues/6) [FR-06] — **열어 둠**. 완료 기준 "승인 시 키 발급"은 FR-07 PR에서 승인 트랜잭션에 붙이고 그때 닫는다. [#7](https://github.com/yuseon7667/dataGate/issues/7) [FR-07]
+  - [#35](https://github.com/yuseon7667/dataGate/pull/35) FR-07 API 키 발급 — 머지됨 (12/21)
+- 이슈: [#6](https://github.com/yuseon7667/dataGate/issues/6) [FR-06] — **닫힘** (#35). [#7](https://github.com/yuseon7667/dataGate/issues/7) [FR-07] — 열림 (폐기·만료 스케줄러 PR B에서 닫는다)
 - 일정 (Notion ①): 12/19 신청·승인·반려 API, 키 발급 (FR-06, FR-07) / 12/20 키 만료·폐기, 만료 스케줄러, 동시 승인 낙관적 락 테스트, 회고
 - 12/18은 일정이 비어 있다 (FR-03 격리 테스트를 12/17에 끝냄)
 
@@ -59,19 +60,37 @@
 - 결함 주입: `ensureDatasetPublished` 호출 제거 → 폐기 후 승인 테스트 실패
 - 전체 `./gradlew test` 359개 통과, JaCoCo 라인 97.4% (838/860)
 
+### FR-07 PR A: API 키 발급 (PR #35, 12/21 머지)
+- **신청자가 직접 발급** (결정 F 변경 → 결정 K): `POST /api/applications/{id}/api-key` → 201 `{ applicationId, apiKey, prefix, expiresAt }`
+  - 원문은 이 응답에서 1회만. 승인은 상태 전이만 하고 키를 만들지 않는다
+  - 제3 테넌트 404, 신청자 본인이 아니면 403(같은 테넌트 다른 회원·소유 테넌트), 승인 전·데이터셋 폐기 409 `INVALID_STATE`, 이미 발급 409 `API_KEY_ALREADY_ISSUED`, 동시 발급은 UNIQUE로 409 `DUPLICATE`
+  - 역할 무관(신청과 같음). 발급 시에도 데이터셋 PUBLISHED 확인 (`PublishedDatasetQuery.isPublished`, 결정 L·M)
+- `V6__create_api_key.sql`: ERD + `owner_tenant_id`·`applicant_tenant_id`(api_application과 같은 필터). UNIQUE `application_id`, `key_hash`
+- `com.datagate.apikey`
+  - `domain/ApiKey`(해시·prefix만, `isUsable(now)` = ACTIVE이고 `now < expiresAt`, 정각부터 만료), `ApiKeyStatus`
+  - `domain/ApiKeyGenerator`: `dg_<식별 8자>_<SecureRandom 32바이트 Base64URL 43자>`, `hash()` = SHA-256 소문자 hex 64자 (FR-08 인증에서도 사용)
+  - `application/ApiKeyService.issue`(saveAndFlush, 만료 = 발급 + 30일), `IssuedApiKey`(toString 마스킹)
+  - `infra/ApiKeyRepository`: `existsByApplicationId`, `findByApplicationIdIn`
+- 재신청 판단 `ApiApplicationRepository.countInProgress(datasetId, applicantId, now)`: REQUESTED, 또는 APPROVED이면서 "쓸 수 없는 키가 없음"(키 미발급 또는 사용 가능)
+- 신청 목록 응답에 `apiKey` 요약(prefix·상태·만료, 원문 없음). 페이지 신청 ID를 IN으로 묶어 읽음 (쿼리 3개)
+- 테스트 +24
+  - 단위: 생성기 5, `ApiKey` 4(만료 경계), `IssuedApiKeyTest` 1(toString)
+  - 통합 +9: 발급·권한·중복·폐기·목록에 원문 없음·재신청(사용 가능 409, 만료·REVOKED·EXPIRED 201)
+  - `ApiKeyFilterAndReapplyQueryTest` 3: api_key 필터, `countInProgress` 만료 경계(정각 0건), 키 미발급 승인은 진행 중
+  - 동시 발급 1, 목록 쿼리 수 1 (`ApiApplicationListQueryCountTest`)
+- 결함 주입: `<=`→`<`, `ApiKey` `@Filter` 제거, 원문을 key_hash에 저장, UNIQUE(application_id) 제거(3/3 실패) → 모두 테스트가 잡음
+- 전체 `./gradlew test` 383개 통과, JaCoCo 라인 97.2% (923/950)
+
 ## 남은 것
 
 - [x] 학습 테스트로 결정 ② 필터 조건 확인 (L1~L3 통과)
 - [x] PR 1 `FR-06 활용 신청·승인·반려` (#31 머지)
 - [x] PR #31에서 확인 요청한 4개 결정·반영 (12/21, #33. 결정사항 G~J)
-- [ ] PR 2 `FR-07 API 키 발급·만료·폐기`
-  - 승인 트랜잭션(`ApiApplicationService.approve`)에 키 발급을 붙인다 → 이슈 #6도 함께 닫는다
-  - 재신청 규칙의 "APPROVED + 키 만료/폐기 → 201" 두 행: `IN_PROGRESS`에서 APPROVED를 빼고 api_key 상태를 확인. 테스트 `reapplyAfterApproved`의 기대값을 바꾼다
-  - Flyway `V6__create_api_key.sql`
-  - 승인 시 키 발급: `SecureRandom` 원문 + 접두사, SHA-256 해시와 prefix만 저장, 원문은 발급 응답에서 1회만
-  - `isUsable(now)` 판정, `Clock` 주입으로 만료 경계값(직전·정각·직후) 테스트. `Clock` 빈은 이미 있다 (`common/config/JwtConfig`)
-  - `@Scheduled` 만료 스케줄러(ACTIVE → EXPIRED), 폐기 API
-  - 원문이 `toString`·로그에 안 남는지 테스트
+- [x] FR-07 PR A `FR-07 API 키 발급` (#35 머지, 이슈 #6 닫힘)
+- [ ] FR-07 PR B `FR-07 API 키 폐기·만료 스케줄러` (계획 필요) → 이슈 #7 닫기
+  - 폐기 API: 소유 테넌트 OWNER·ADMIN (결정 ③). `ApiKey.revoke(now)` 도메인 메서드, ACTIVE에서만
+  - `@Scheduled` 만료 스케줄러: `expires_at ≤ now`인 ACTIVE → EXPIRED. `@EnableScheduling`이 아직 없다 (common 설정 추가 필요 → 먼저 확인)
+  - 재신청 규칙 "APPROVED + 키 폐기 → 201"을 실제 폐기 API로 확인하는 통합 테스트 (지금은 상태를 DB에서 바꿔 확인)
 - [ ] "만료 키는 401" 확인은 12/21 `/open-api/**` 인증 필터 때. FR-07에서는 도메인·서비스 판정까지
 - [ ] FR-08 Open API에 넘길 것: **호출할 때마다 데이터셋이 PUBLISHED인지 확인**한다. 승인 시 확인(결정 I)은 승인 직후의 폐기까지 막지 못한다
 - [x] `tenant-isolation.md` "나중에 정할 것"의 FR-06 항목을 완료로 갱신 (12/20)
@@ -97,7 +116,7 @@
 | 12/17 | C. 신청 응답에 데이터셋 이름을 넣지 않고 `datasetId`만 | Dataset 필터가 join에도 걸린다 (L3). 이름을 넣으려면 우회 쿼리가 하나 더 필요 |
 | 12/17 | D. 카탈로그·행 잠금 쿼리는 apiapplication 패키지의 `PublishedDatasetQuery`(JdbcTemplate)에 둔다 | dataset 기능 코드를 바꾸지 않는다. 필터 우회 경로를 한 클래스로 모은다 |
 | 12/17 | E. 반려 사유는 앞뒤 공백을 뺀 기준 **1~500자** | |
-| 12/17 | F. 키 발급은 FR-07에서 `approve` 트랜잭션에 붙인다 | PR 분리 |
+| 12/17 | ~~F. 키 발급은 FR-07에서 `approve` 트랜잭션에 붙인다~~ → 12/21 결정 K로 바꿈 | PR 분리 |
 | 12/17 | 동시 신청 방어는 데이터셋 행 `SELECT ... FOR UPDATE`, **트랜잭션의 첫 쿼리로** | MySQL REPEATABLE READ에서 일반 SELECT는 트랜잭션의 첫 일반 읽기 시점 스냅샷을 본다. 잠금 전에 일반 읽기가 있으면 잠금을 기다린 뒤에도 앞 요청의 신청을 못 보고 중복 저장한다 (결함 주입으로 확인) |
 | 12/17 | 신청 테넌트가 승인·반려하면 403, 제3 테넌트는 404 | 신청 테넌트는 이 신청을 이미 볼 수 있어 존재를 숨길 이유가 없다. 제3 테넌트에는 존재를 숨긴다 |
 | 12/17 | `ApiApplication`은 데이터셋·회원·테넌트를 `@ManyToOne` 대신 ID로 든다 | LAZY 로딩은 필터가 안 걸려 다른 테넌트 엔티티를 끌어올 여지가 생긴다. 다른 테넌트 엔티티를 읽을 일도 없다 |
@@ -105,6 +124,12 @@
 | 12/21 | H. 패키지 이름 `com.datagate.apiapplication` | 도메인 이름 `application`이 계층 이름과 겹쳐 `application.application`이 됐다. FR-07의 `apikey`가 참조하기 전에 바꿈 |
 | 12/21 | I. 승인할 때 데이터셋이 PUBLISHED가 아니면 409. 반려는 허용. 폐기 시 대기 신청을 자동 반려하지는 않는다 | 폐기된 데이터셋에 키가 발급되는 것을 막는다. 자동 반려는 dataset 코드(`deprecate`)를 바꿔야 하고 기능 사이 결합이 생긴다 |
 | 12/21 | J. 신청 사유는 앞뒤 공백을 뺀 기준 1000자 이하 (선택) | 제한이 없으면 목록 응답(최대 100건)이 커진다. 활용 목적 설명이라 반려 사유(500)보다 길게 |
+| 12/21 | K. **키는 승인 뒤 신청자 본인이 직접 발급받는다** (`POST /api/applications/{id}/api-key`). 승인은 상태 전이만 한다. 완료 기준 "승인 시 키 발급"은 "승인돼야만 발급"으로 충족 | 승인 트랜잭션에서 발급하면 원문이 승인자(데이터 제공사)에게 간다. 원문은 저장하지 않아 신청자에게 다시 보여줄 수 없고, 시스템 밖 전달이 생긴다 |
+| 12/21 | L. 키 발급은 역할 무관, 신청자 본인만 (같은 테넌트 다른 회원·소유 테넌트 403) | 신청을 모든 역할이 할 수 있으므로 같은 기준. 키를 쓰는 사람만 원문을 본다 |
+| 12/21 | M. 발급할 때도 데이터셋이 PUBLISHED인지 확인 (`PublishedDatasetQuery.isPublished`, 필터 우회 경로는 기존 클래스 하나 유지) | 결정 I(폐기된 데이터셋에 키를 주지 않음)를 발급 단계에도 적용. 신청자에게는 소유 테넌트 Dataset이 필터로 안 보인다 |
+| 12/21 | N. `api_key`에 `owner_tenant_id`·`applicant_tenant_id` 비정규화, api_application과 같은 필터 | 결정 ②와 같은 방식. 인덱스를 타고 학습 테스트로 검증된 조건. FR-08 인증은 TenantContext 없이 `key_hash`로 찾아 영향 없음 |
+| 12/21 | O. 키 형식 `dg_<식별 8자>_<비밀 43자>`, SHA-256 hex 저장 (bcrypt 아님) | 긴 난수라 사전 대입이 무의미. 같은 키면 같은 해시여야 `key_hash` UNIQUE로 바로 찾는다(FR-08) |
+| 12/21 | P. FR-07을 PR A(발급) → PR B(폐기·만료 스케줄러)로 나눈다 | 한 번에 작게 |
 
 ### 재신청 규칙
 
@@ -113,9 +138,10 @@
 | 신청 없음 | 201, 새 신청 | FR-06 ✅ |
 | REQUESTED (심사 대기) | **409** | FR-06 ✅ |
 | REJECTED | 201, 새 신청 | FR-06 ✅ |
-| APPROVED + 키 사용 가능 (ACTIVE이고 만료 전) | **409** | FR-06 ✅ (APPROVED 일괄 409) |
-| APPROVED + 키 만료 (30일 지남) | 201, 새 신청. 만료는 상태값이 아니라 `expires_at`과 현재 시각으로 판단 (스케줄러 전이어도) | FR-07 |
-| APPROVED + 키 폐기 | 201, 새 신청 | FR-07 |
+| APPROVED + 키 아직 안 받음 | **409** (발급받으면 된다) | FR-07 A ✅ |
+| APPROVED + 키 사용 가능 (ACTIVE이고 만료 전) | **409** | FR-07 A ✅ |
+| APPROVED + 키 만료 (30일 지남) | 201, 새 신청. 만료는 상태값이 아니라 `expires_at`과 현재 시각으로 판단 (스케줄러 전이어도) | FR-07 A ✅ |
+| APPROVED + 키 폐기(REVOKED)·EXPIRED | 201, 새 신청 | FR-07 A ✅ (폐기 API 경로 테스트는 PR B) |
 
 ### 아직 안 정한 것
 
@@ -124,7 +150,7 @@
 ## 관련 파일 / 테이블
 
 - Notion "ERD 자세한 사항" 3-6 ApiApplication, 3-7 ApiKey
-- 테이블: `api_application` (V5)
+- 테이블: `api_application` (V5), `api_key` (V6)
 - `src/main/java/com/datagate/apiapplication/`
   - `domain/ApiApplication`, `domain/ApplicationStatus`
   - `infra/ApiApplicationRepository`, `infra/PublishedDatasetQuery`
@@ -134,7 +160,13 @@
   - `domain/ApiApplicationTest`, `infra/ApiApplicationFilterLearningTest`
   - `api/ApiApplicationIntegrationTest`, `application/ApiApplicationConcurrencyTest`
 - 다른 기능 코드는 바꾸지 않았다. `ApiApplicationService`가 `dataset.infra.DatasetRepository`를 읽기만 한다 (결정 I)
-- FR-07 예정 패키지: `com.datagate.apikey`
+- `src/main/java/com/datagate/apikey/` (FR-07)
+  - `domain/ApiKey`, `domain/ApiKeyStatus`, `domain/ApiKeyGenerator`
+  - `application/ApiKeyService`, `application/IssuedApiKey`, `infra/ApiKeyRepository`
+  - apiapplication 쪽: `application/ApplicationView`, `api/dto/IssuedApiKeyResponse`
+  - 의존 방향은 apiapplication → apikey (apikey는 신청을 ID로만 안다)
+- 테스트: `apikey/domain/ApiKeyGeneratorTest`, `ApiKeyTest`, `apikey/application/IssuedApiKeyTest`,
+  `apiapplication/infra/ApiKeyFilterAndReapplyQueryTest`, `apiapplication/application/ApiApplicationListQueryCountTest`
 
 ## 주의사항
 
@@ -142,5 +174,7 @@
 - 다른 테넌트 Dataset을 읽어야 하면 `PublishedDatasetQuery`에만 추가한다. 모든 쿼리에 `status = 'PUBLISHED'`를 건다
 - `ApiApplicationService.apply`에서 `lockPublished`보다 먼저 DB를 읽는 코드를 넣지 않는다 (스냅샷 함정)
 - 승인 동시성 테스트는 낙관적 락(`OptimisticLockingFailureException`)과 상태 검사(`InvalidStateException`) 둘 다 409로 허용한다. 순서에 따라 어느 쪽이든 나올 수 있다
-- API 키 원문은 저장·로그 금지. 발급 응답에서 1회만
+- API 키 원문은 저장·로그 금지. 발급 응답에서 1회만. 원문을 담는 타입(`GeneratedApiKey`, `IssuedApiKey`, `IssuedApiKeyResponse`)은 `toString`에서 가린다. 새로 만들 때도 같게
+- 재신청 판단(`countInProgress`)과 `ApiKey.isUsable`의 만료 기준(정각부터 만료)을 바꿀 때는 둘을 같이 바꾼다
+- MySQL `DATETIME`은 초 단위로 반올림된다. 시각 경계 테스트는 엔티티 값이 아니라 DB에 저장된 값을 기준으로 잡는다
 - GitHub 이슈 #9·#10이 둘 다 `[FR-09] 사용량 제한`이다. FR-10(#11)과 별개로 중복 이슈로 보인다 — 정리할지 사용자 확인 필요
