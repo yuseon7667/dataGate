@@ -15,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 보안 설정. health·Swagger·회원가입·로그인만 열고, 나머지는 JWT(Bearer 토큰)가 있어야 한다.
  * 토큰이 없거나 만료·위조됐으면 resource server가 401을 돌려준다.
- * Open API용 API 키 인증 필터는 FR-07/08 작업 때 추가한다.
+ * {@code /open-api/**}는 이 체인이 아니라 API 키 전용 체인(openapi.api.OpenApiSecurityConfig, @Order(1))이 먼저 받는다 (FR-08).
  * Bearer 인증 바로 뒤에서 토큰의 tenantId로 TenantContext를 채운다 (FR-03).
  */
 @Configuration
