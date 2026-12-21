@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 /**
  * 활용 신청·승인·반려 (FR-06), 승인된 신청의 API 키 발급 (FR-07).
  *
- * <p>권한 (결정 ③): 신청은 모든 역할, 승인·반려는 데이터셋 소유 테넌트의 OWNER·ADMIN, 키 발급은 신청자 본인.
+ * <p>권한 (결정 ③): 신청은 모든 역할, 승인·반려·키 폐기는 데이터셋 소유 테넌트의 OWNER·ADMIN, 키 발급은 신청자 본인.
  * 역할은 컨트롤러 {@code @PreAuthorize}가, 소유 테넌트 여부는 여기서 확인한다.
  */
 @Service
@@ -151,6 +151,20 @@ public class ApiApplicationService {
                     "이 신청의 API 키는 이미 발급됐습니다. 원문은 다시 볼 수 없습니다.");
         }
         return apiKeyService.issue(application.getId(), application.getOwnerTenantId(), application.getApplicantTenantId());
+    }
+
+    /**
+     * 신청의 API 키를 폐기한다 (FR-07). 데이터셋 소유 테넌트만 할 수 있다 (결정 ③: 키 관리는 데이터 제공자 책임, 신청자는 폐기 불가).
+     * 폐기 뒤 신청자는 바로 재신청할 수 있다 (재신청 규칙).
+     *
+     * @throws BusinessException 404 제3 테넌트이거나 없는 신청, 키가 아직 발급되지 않음
+     * @throws ForbiddenException 403 신청 테넌트(소유 테넌트가 아님)
+     * @throws InvalidStateException 409 이미 REVOKED·EXPIRED
+     */
+    @Transactional
+    public ApplicationView revokeKey(Long applicationId) {
+        ApiApplication application = getReviewable(applicationId);
+        return new ApplicationView(application, apiKeyService.revoke(applicationId));
     }
 
     /** 요청자가 낸 신청 목록 (최근 순). 키 정보(원문 제외)를 붙인다. */

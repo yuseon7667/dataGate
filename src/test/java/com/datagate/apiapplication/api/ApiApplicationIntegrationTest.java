@@ -503,7 +503,86 @@ class ApiApplicationIntegrationTest {
         apply(viewerC, published, null).andExpect(status().isCreated());
     }
 
+    // ---------- API 키 폐기 (FR-07 PR B) ----------
+
+    @Test
+    @DisplayName("소유 테넌트 OWNER가 폐기: 200, 키 상태 REVOKED·폐기 시각 기록, 목록에도 REVOKED")
+    void ownerRevokesKey() throws Exception {
+        Long id = approvedApplication(viewerC);
+        issueKey(viewerC, id).andExpect(status().isCreated());
+
+        revokeKey(ownerP, id)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationId").value(id))
+                .andExpect(jsonPath("$.apiKey.status").value("REVOKED"));
+
+        Map<String, Object> key = keyRow(id);
+        assertThat(key.get("status")).isEqualTo("REVOKED");
+        assertThat(key.get("revoked_at")).isNotNull();
+        listMine(viewerC).andExpect(jsonPath("$.content[0].apiKey.status").value("REVOKED"));
+    }
+
+    @Test
+    @DisplayName("소유 테넌트 ADMIN도 폐기할 수 있다")
+    void adminRevokesKey() throws Exception {
+        Long id = approvedApplication(viewerC);
+        issueKey(viewerC, id).andExpect(status().isCreated());
+
+        revokeKey(adminP, id).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("폐기 권한: 소유 테넌트 VIEWER 403, 신청 테넌트 OWNER(신청자 쪽) 403, 제3 테넌트는 없는 ID와 같은 404. 키는 ACTIVE 그대로")
+    void revokePermissions() throws Exception {
+        Long id = approvedApplication(viewerC);
+        issueKey(viewerC, id).andExpect(status().isCreated());
+
+        revokeKey(viewerP, id).andExpect(status().isForbidden());
+        revokeKey(ownerC, id).andExpect(status().isForbidden());
+        revokeKey(viewerC, id).andExpect(status().isForbidden()); // 신청자 본인도 폐기 불가 (VIEWER라 역할 검사에서 먼저)
+        String missing = revokeKey(ownerT, MISSING_ID).andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        assertThat(revokeKey(ownerT, id).andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString())
+                .isEqualTo(missing);
+        assertThat(keyRow(id).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("키를 아직 발급받지 않은 신청을 폐기하면 404")
+    void revokeWithoutKey() throws Exception {
+        Long id = approvedApplication(viewerC);
+
+        revokeKey(ownerP, id).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("이미 폐기된 키를 다시 폐기하면 409 INVALID_STATE, 처음 폐기 시각 그대로")
+    void revokeTwice() throws Exception {
+        Long id = approvedApplication(viewerC);
+        issueKey(viewerC, id).andExpect(status().isCreated());
+        revokeKey(ownerP, id).andExpect(status().isOk());
+        Object firstRevokedAt = keyRow(id).get("revoked_at");
+
+        revokeKey(adminP, id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        assertThat(keyRow(id).get("revoked_at")).isEqualTo(firstRevokedAt);
+    }
+
+    @Test
+    @DisplayName("재신청: 폐기 API로 키를 폐기하면 신청자는 바로 201 새 신청 (결정 ③)")
+    void reapplyAfterRevokeApi() throws Exception {
+        Long first = approvedApplication(viewerC);
+        issueKey(viewerC, first).andExpect(status().isCreated());
+        apply(viewerC, published, null).andExpect(status().isConflict());
+
+        revokeKey(ownerP, first).andExpect(status().isOk());
+
+        apply(viewerC, published, null).andExpect(status().isCreated());
+    }
+
     // ---------- helpers ----------
+
+    private ResultActions revokeKey(String token, Long applicationId) throws Exception {
+        return mockMvc.perform(post("/api/applications/{id}/api-key/revoke", applicationId).header("Authorization", "Bearer " + token));
+    }
 
     /** 신청하고 소유 테넌트 OWNER가 승인한 신청 ID. 같은 신청자의 이전 신청이 진행 중이면 신청에서 409로 실패한다. */
     private Long approvedApplication(String applicantToken) throws Exception {

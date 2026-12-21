@@ -1,5 +1,6 @@
 package com.datagate.apikey.domain;
 
+import com.datagate.common.error.InvalidStateException;
 import com.datagate.common.tenant.TenantFilters;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -91,6 +92,20 @@ public class ApiKey {
      */
     public boolean isUsable(LocalDateTime now) {
         return status == ApiKeyStatus.ACTIVE && now.isBefore(expiresAt);
+    }
+
+    /**
+     * ACTIVE → REVOKED (데이터 제공자가 폐기). 시각상 이미 만료됐지만 상태가 아직 ACTIVE인 키(스케줄러 전)도 폐기할 수 있다.
+     * 결과는 어차피 "쓸 수 없음"이고, 관리자에게 이유를 알기 어려운 409를 주지 않기 위해서다.
+     *
+     * @throws InvalidStateException 409 이미 REVOKED·EXPIRED
+     */
+    public void revoke(LocalDateTime now) {
+        if (status != ApiKeyStatus.ACTIVE) {
+            throw new InvalidStateException("API 키 상태가 " + status + "라 폐기할 수 없습니다.");
+        }
+        this.status = ApiKeyStatus.REVOKED;
+        this.revokedAt = Objects.requireNonNull(now, "now");
     }
 
     public Long getId() {
