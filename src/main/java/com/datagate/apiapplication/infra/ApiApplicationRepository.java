@@ -1,7 +1,6 @@
 package com.datagate.apiapplication.infra;
 
 import com.datagate.apiapplication.domain.ApiApplication;
-import com.datagate.apiapplication.domain.ApplicationStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,7 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Collection;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /**
@@ -29,9 +28,27 @@ public interface ApiApplicationRepository extends JpaRepository<ApiApplication, 
     @Query("select a from ApiApplication a where a.id = :id")
     Optional<ApiApplication> findVisibleById(@Param("id") Long id);
 
-    /** 재신청 확인: 같은 신청자·같은 데이터셋에 주어진 상태의 신청이 있는지. */
-    boolean existsByDatasetIdAndApplicantIdAndStatusIn(Long datasetId, Long applicantId,
-                                                       Collection<ApplicationStatus> statuses);
+    /**
+     * 재신청을 막는 "진행 중"인 신청 수 (재신청 규칙 표). 같은 신청자·같은 데이터셋에서 다음 중 하나면 진행 중이다.
+     * <ul>
+     *   <li>REQUESTED (심사 대기)</li>
+     *   <li>APPROVED이고 쓸 수 없는 키가 없음 = 키를 아직 안 받았거나, 받은 키가 ACTIVE이고 만료 전</li>
+     * </ul>
+     * APPROVED라도 키가 만료(expires_at ≤ now, 상태값과 무관)됐거나 폐기·EXPIRED면 진행 중이 아니다 → 새 신청 가능.
+     * 만료 판단은 {@link com.datagate.apikey.domain.ApiKey#isUsable}과 같은 기준이다 (정각부터 만료).
+     */
+    @Query("""
+            select count(a) from ApiApplication a
+             where a.datasetId = :datasetId and a.applicantId = :applicantId
+               and (a.status = com.datagate.apiapplication.domain.ApplicationStatus.REQUESTED
+                    or (a.status = com.datagate.apiapplication.domain.ApplicationStatus.APPROVED
+                        and not exists (select k.id from ApiKey k
+                                         where k.applicationId = a.id
+                                           and (k.status <> com.datagate.apikey.domain.ApiKeyStatus.ACTIVE
+                                                or k.expiresAt <= :now))))
+            """)
+    long countInProgress(@Param("datasetId") Long datasetId, @Param("applicantId") Long applicantId,
+                         @Param("now") LocalDateTime now);
 
     /** 회원이 낸 신청 목록. */
     Page<ApiApplication> findByApplicantId(Long applicantId, Pageable pageable);

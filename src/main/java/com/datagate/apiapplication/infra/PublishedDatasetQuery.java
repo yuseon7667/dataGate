@@ -81,6 +81,16 @@ public class PublishedDatasetQuery {
         return rows.stream().filter(d -> PUBLISHED.equals(d.status())).findFirst();
     }
 
+    /**
+     * 데이터셋이 지금 PUBLISHED인지 (잠그지 않음). 신청자가 키를 발급받을 때 쓴다 (FR-07).
+     * 신청자에게는 소유 테넌트의 Dataset이 필터로 안 보여 {@code DatasetRepository}로 확인할 수 없다. 상태 하나만 읽는다.
+     */
+    public boolean isPublished(long datasetId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM dataset WHERE id = ? AND status = ?", Integer.class, datasetId, PUBLISHED);
+        return count != null && count > 0;
+    }
+
     private static LocalDateTime toLocalDateTime(Timestamp ts) {
         return ts == null ? null : ts.toLocalDateTime();
     }
