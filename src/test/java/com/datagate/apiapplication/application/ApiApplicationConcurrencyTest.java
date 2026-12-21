@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -101,6 +102,7 @@ class ApiApplicationConcurrencyTest {
     void tearDown() {
         executor.shutdownNow();
         for (Tenant t : List.of(owner, consumer)) {
+            jdbcTemplate.update("DELETE FROM api_key WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", t.getId(), t.getId());
             jdbcTemplate.update("DELETE FROM api_application WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", t.getId(), t.getId());
         }
         for (Tenant t : List.of(owner, consumer)) {
@@ -183,6 +185,34 @@ class ApiApplicationConcurrencyTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM api_application WHERE dataset_id = ? AND applicant_id = ?",
                 Long.class, dataset.getId(), applicant.getId())).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("동시 발급(같은 신청, 스레드 2개): 키는 1개만 생기고 나머지는 409 (사전 확인 또는 application_id UNIQUE)")
+    void concurrentIssueCreatesOnlyOneKey() throws Exception {
+        Long id = newApplication();
+        TenantContext.runAs(owner.getId(), () -> service.approve(id, reviewer1.getId()));
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<Future<Void>> results = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            results.add(executor.submit(() -> {
+                start.await();
+                TenantContext.runAs(consumer.getId(), () -> service.issueKey(id, applicant.getId()));
+                return null;
+            }));
+        }
+        start.countDown();
+
+        List<Throwable> failures = failuresOf(results);
+        assertThat(failures).hasSize(1);
+        // 둘 다 사전 확인을 통과하면 UNIQUE 위반, 한쪽이 먼저 커밋했으면 사전 확인에서 막힌다. 둘 다 409로 응답된다
+        assertThat(failures.getFirst()).satisfiesAnyOf(
+                e -> assertThat(e).isInstanceOf(DataIntegrityViolationException.class),
+                e -> assertThat(e).isInstanceOf(BusinessException.class)
+                        .extracting(b -> ((BusinessException) b).getCode()).isEqualTo("API_KEY_ALREADY_ISSUED"));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM api_key WHERE application_id = ?", Long.class, id))
+                .isEqualTo(1L);
     }
 
     // ---------- helpers ----------

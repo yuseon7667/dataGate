@@ -85,6 +85,7 @@ class ApiApplicationFilterLearningTest {
     @AfterEach
     void tearDown() {
         for (Tenant t : List.of(owner, applicantTenant, third)) {
+            jdbcTemplate.update("DELETE FROM api_key WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", t.getId(), t.getId());
             jdbcTemplate.update("DELETE FROM api_application WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", t.getId(), t.getId());
         }
         for (Tenant t : List.of(owner, applicantTenant, third)) {

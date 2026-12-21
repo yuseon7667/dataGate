@@ -1,6 +1,7 @@
 package com.datagate.apiapplication.api;
 
 import com.datagate.TestcontainersConfiguration;
+import com.datagate.apikey.domain.ApiKeyGenerator;
 import com.datagate.member.domain.MemberRole;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
@@ -20,6 +21,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -89,6 +91,7 @@ class ApiApplicationIntegrationTest {
                 .flatMap(code -> jdbcTemplate.queryForList("SELECT id FROM tenant WHERE code = ?", Long.class, code).stream())
                 .toList();
         for (Long id : tenantIds) {
+            jdbcTemplate.update("DELETE FROM api_key WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", id, id);
             jdbcTemplate.update("DELETE FROM api_application WHERE owner_tenant_id = ? OR applicant_tenant_id = ?", id, id);
         }
         for (Long id : tenantIds) {
@@ -187,7 +190,7 @@ class ApiApplicationIntegrationTest {
     }
 
     @Test
-    @DisplayName("재신청: 승인(APPROVED)됐으면 409 (키 만료·폐기 뒤 재신청은 FR-07)")
+    @DisplayName("재신청: 승인(APPROVED)됐고 키를 아직 안 받았으면 409 (발급받으러 가면 된다)")
     void reapplyAfterApproved() throws Exception {
         Long first = applicationId(apply(viewerC, published, null));
         approve(ownerP, first).andExpect(status().isOk());
@@ -368,7 +371,166 @@ class ApiApplicationIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    // ---------- API 키 발급 (FR-07, 결정: 신청자가 직접 발급) ----------
+
+    @Test
+    @DisplayName("신청자가 발급: 201, 원문 형식·prefix·만료(30일 뒤). DB에는 sha256(원문)과 prefix만 있고 원문은 없다")
+    void applicantIssuesKey() throws Exception {
+        Long id = approvedApplication(viewerC);
+
+        MvcResult result = issueKey(viewerC, id)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.applicationId").value(id))
+                .andReturn();
+        String body = result.getResponse().getContentAsString();
+        String raw = JsonPath.read(body, "$.apiKey");
+        String prefix = JsonPath.read(body, "$.prefix");
+
+        assertThat(raw).matches("dg_[a-z0-9]{8}_[A-Za-z0-9_-]{43}").startsWith(prefix + "_");
+        Map<String, Object> key = keyRow(id);
+        assertThat(key.get("key_hash")).isEqualTo(ApiKeyGenerator.hash(raw));
+        assertThat(key.get("prefix")).isEqualTo(prefix);
+        assertThat(key.get("status")).isEqualTo("ACTIVE");
+        assertThat(key.values()).noneMatch(v -> raw.equals(String.valueOf(v)));
+        LocalDateTime createdAt = (LocalDateTime) key.get("created_at");
+        assertThat((LocalDateTime) key.get("expires_at")).isEqualTo(createdAt.plusDays(30));
+        assertThat(rawKeyStoredAnywhere(raw)).isFalse();
+    }
+
+    @Test
+    @DisplayName("두 번째 발급은 409 API_KEY_ALREADY_ISSUED (원문은 다시 볼 수 없다), 키는 1개 그대로")
+    void secondIssueConflicts() throws Exception {
+        Long id = approvedApplication(viewerC);
+        String firstHash = ApiKeyGenerator.hash(JsonPath.read(
+                issueKey(viewerC, id).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.apiKey"));
+
+        issueKey(viewerC, id)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("API_KEY_ALREADY_ISSUED"))
+                .andExpect(jsonPath("$.apiKey").doesNotExist());
+        assertThat(keyRow(id).get("key_hash")).isEqualTo(firstHash);
+    }
+
+    @Test
+    @DisplayName("승인 전(REQUESTED)·반려된 신청은 409 INVALID_STATE, 키 없음")
+    void notApprovedCannotIssue() throws Exception {
+        Long requested = applicationId(apply(viewerC, published, null));
+        issueKey(viewerC, requested).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        reject(ownerP, requested, "사유").andExpect(status().isOk());
+        issueKey(viewerC, requested).andExpect(status().isConflict());
+        assertThat(keyCount(requested)).isZero();
+    }
+
+    @Test
+    @DisplayName("신청자 본인만 발급: 같은 테넌트 다른 회원 403, 소유 테넌트(승인자) 403, 제3 테넌트는 없는 ID와 같은 404")
+    void onlyApplicantCanIssue() throws Exception {
+        Long id = approvedApplication(viewerC);
+
+        issueKey(ownerC, id).andExpect(status().isForbidden());
+        issueKey(ownerP, id).andExpect(status().isForbidden());
+        String missing = issueKey(ownerT, MISSING_ID).andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        assertThat(issueKey(ownerT, id).andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString())
+                .isEqualTo(missing);
+        assertThat(keyCount(id)).isZero();
+
+        issueKey(viewerC, id).andExpect(status().isCreated()); // 대조군
+    }
+
+    @Test
+    @DisplayName("승인 뒤 데이터셋이 폐기되면 발급은 409, 키 없음")
+    void cannotIssueAfterDatasetDeprecated() throws Exception {
+        Long id = approvedApplication(viewerC);
+        mockMvc.perform(post("/api/datasets/{id}/deprecate", published).header("Authorization", "Bearer " + ownerP))
+                .andExpect(status().isOk());
+
+        issueKey(viewerC, id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        assertThat(keyCount(id)).isZero();
+    }
+
+    @Test
+    @DisplayName("목록에는 키 요약(prefix·상태·만료)만 나오고 원문은 어디에도 없다. 발급 전이면 apiKey는 null")
+    void listsShowKeySummaryWithoutRaw() throws Exception {
+        Long id = approvedApplication(viewerC);
+        listMine(viewerC).andExpect(jsonPath("$.content[0].apiKey").doesNotExist());
+
+        String raw = JsonPath.read(
+                issueKey(viewerC, id).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.apiKey");
+        String prefix = raw.substring(0, 11);
+
+        for (ResultActions list : List.of(listMine(viewerC), listReceived(ownerP))) {
+            String body = list
+                    .andExpect(jsonPath("$.content[0].apiKey.prefix").value(prefix))
+                    .andExpect(jsonPath("$.content[0].apiKey.status").value("ACTIVE"))
+                    .andExpect(jsonPath("$.content[0].apiKey.expiresAt").exists())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(body).doesNotContain(raw).doesNotContain(ApiKeyGenerator.hash(raw));
+        }
+    }
+
+    @Test
+    @DisplayName("재신청: 키가 사용 가능하면 409")
+    void reapplyWhileKeyUsable() throws Exception {
+        Long id = approvedApplication(viewerC);
+        issueKey(viewerC, id).andExpect(status().isCreated());
+
+        apply(viewerC, published, null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_IN_PROGRESS"));
+    }
+
+    @Test
+    @DisplayName("재신청: 키가 만료(expires_at 지남, 상태는 아직 ACTIVE)되면 201 새 신청. 기존 신청·키는 그대로")
+    void reapplyAfterKeyExpired() throws Exception {
+        Long first = approvedApplication(viewerC);
+        issueKey(viewerC, first).andExpect(status().isCreated());
+        jdbcTemplate.update("UPDATE api_key SET expires_at = ? WHERE application_id = ?",
+                LocalDateTime.now().minusSeconds(1), first);
+
+        Long second = applicationId(apply(viewerC, published, null).andExpect(status().isCreated()));
+
+        assertThat(second).isNotEqualTo(first);
+        assertThat(row(first)).containsEntry("status", "APPROVED");
+        assertThat(keyRow(first).get("status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("재신청: 키가 폐기(REVOKED)·EXPIRED 상태면 만료 전이어도 201 (폐기 API는 FR-07 PR B, 여기선 상태만 바꿔 확인)")
+    void reapplyAfterKeyRevokedOrExpiredStatus() throws Exception {
+        for (String status : List.of("REVOKED", "EXPIRED")) {
+            Long id = approvedApplication(viewerC);
+            issueKey(viewerC, id).andExpect(status().isCreated());
+            jdbcTemplate.update("UPDATE api_key SET status = ? WHERE application_id = ?", status, id);
+        }
+        apply(viewerC, published, null).andExpect(status().isCreated());
+    }
+
     // ---------- helpers ----------
+
+    /** 신청하고 소유 테넌트 OWNER가 승인한 신청 ID. 같은 신청자의 이전 신청이 진행 중이면 신청에서 409로 실패한다. */
+    private Long approvedApplication(String applicantToken) throws Exception {
+        Long id = applicationId(apply(applicantToken, published, null));
+        approve(ownerP, id).andExpect(status().isOk());
+        return id;
+    }
+
+    private ResultActions issueKey(String token, Long applicationId) throws Exception {
+        return mockMvc.perform(post("/api/applications/{id}/api-key", applicationId).header("Authorization", "Bearer " + token));
+    }
+
+    private Map<String, Object> keyRow(Long applicationId) {
+        return jdbcTemplate.queryForMap("SELECT * FROM api_key WHERE application_id = ?", applicationId);
+    }
+
+    private long keyCount(Long applicationId) {
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM api_key WHERE application_id = ?", Long.class, applicationId);
+        return count == null ? 0 : count;
+    }
+
+    /** api_key의 모든 문자열 컬럼에 원문이 있는지. */
+    private boolean rawKeyStoredAnywhere(String raw) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM api_key WHERE key_hash = ? OR prefix = ?", Long.class, raw, raw);
+        return count != null && count > 0;
+    }
 
     private ResultActions apply(String token, Long datasetId, String reason) throws Exception {
         String body = reason == null ? "{}" : "{\"reason\":\"" + reason + "\"}";

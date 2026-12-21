@@ -1,6 +1,6 @@
 package com.datagate.apiapplication.api.dto;
 
-import com.datagate.apiapplication.domain.ApiApplication;
+import com.datagate.apiapplication.application.ApplicationView;
 import org.springframework.data.domain.Page;
 
 import java.util.List;
@@ -15,7 +15,7 @@ public record ApplicationListResponse(
         boolean hasNext
 ) {
 
-    public static ApplicationListResponse from(Page<ApiApplication> page) {
+    public static ApplicationListResponse from(Page<ApplicationView> page) {
         return new ApplicationListResponse(page.getContent().stream().map(ApplicationResponse::from).toList(),
                 page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages(), page.hasNext());
     }
