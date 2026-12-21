@@ -1,7 +1,9 @@
 # 활용 신청·API 키 (FR-06 머지 완료, FR-07 남음)
 
-- 기준일: 2026-12-20 (main `bcf4034`)
-- 관련 PR: [#31](https://github.com/yuseon7667/dataGate/pull/31) FR-06 활용 신청·승인·반려 — 머지됨 (squash, 12/20)
+- 기준일: 2026-12-21 (main `7081bdd`)
+- 관련 PR
+  - [#31](https://github.com/yuseon7667/dataGate/pull/31) FR-06 활용 신청·승인·반려 — 머지됨 (squash, 12/20)
+  - [#33](https://github.com/yuseon7667/dataGate/pull/33) FR-06 승인 시 데이터셋 상태 확인·신청 사유 길이 제한 (패키지 이름 변경 포함) — 머지됨 (12/21)
 - 이슈: [#6](https://github.com/yuseon7667/dataGate/issues/6) [FR-06] — **열어 둠**. 완료 기준 "승인 시 키 발급"은 FR-07 PR에서 승인 트랜잭션에 붙이고 그때 닫는다. [#7](https://github.com/yuseon7667/dataGate/issues/7) [FR-07]
 - 일정 (Notion ①): 12/19 신청·승인·반려 API, 키 발급 (FR-06, FR-07) / 12/20 키 만료·폐기, 만료 스케줄러, 동시 승인 낙관적 락 테스트, 회고
 - 12/18은 일정이 비어 있다 (FR-03 격리 테스트를 12/17에 끝냄)
@@ -47,15 +49,21 @@
   - **잠금 전에 일반 SELECT 추가 → 동시 신청 실패** (REPEATABLE READ 스냅샷 함정 실증)
 - 전체 `./gradlew test` 355개 통과, JaCoCo 라인 97.4% (824/846)
 
+### FR-06 후속 (PR #33, 12/21 머지)
+- 패키지 `com.datagate.application` → **`com.datagate.apiapplication`** (`application.application` 겹침 해소). CLAUDE.md 패키지 구조도 갱신
+- 승인할 때 데이터셋이 PUBLISHED가 아니면 409 `INVALID_STATE` (`ApiApplicationService.ensureDatasetPublished`). 반려는 허용
+  - 승인자는 소유 테넌트라 `DatasetRepository.findVisibleById`(필터 적용)로 확인한다. 필터 우회 없음
+  - 순서: 신청 찾기(404) → 소유 테넌트 확인(403) → 데이터셋 상태(409) → 도메인 `approve`(409)
+- 신청 사유: 앞뒤 공백을 뺀 기준 1000자 이하, 넘으면 400 (`ApiApplication.REASON_MAX_LENGTH`)
+- 테스트 +4: 사유 1000/1001자 경계(단위·통합), 폐기 후 승인 409·반려 200, 폐기됐어도 제3 테넌트 404·신청 테넌트 403
+- 결함 주입: `ensureDatasetPublished` 호출 제거 → 폐기 후 승인 테스트 실패
+- 전체 `./gradlew test` 359개 통과, JaCoCo 라인 97.4% (838/860)
+
 ## 남은 것
 
 - [x] 학습 테스트로 결정 ② 필터 조건 확인 (L1~L3 통과)
 - [x] PR 1 `FR-06 활용 신청·승인·반려` (#31 머지)
-- [ ] PR #31에서 확인 요청한 것 (사용자 결정 대기)
-  - 카탈로그에서 자기 테넌트 데이터셋을 뺀 것 (작성자 판단)
-  - 패키지 이름 `com.datagate.application.application` (CLAUDE.md 구조를 따랐지만 계층 이름과 겹침)
-  - 승인할 때 데이터셋이 아직 PUBLISHED인지 다시 확인할지 (지금은 신청 뒤 DEPRECATED가 돼도 승인됨)
-  - 신청 사유 길이 제한 (지금은 제한 없음, TEXT)
+- [x] PR #31에서 확인 요청한 4개 결정·반영 (12/21, #33. 결정사항 G~J)
 - [ ] PR 2 `FR-07 API 키 발급·만료·폐기`
   - 승인 트랜잭션(`ApiApplicationService.approve`)에 키 발급을 붙인다 → 이슈 #6도 함께 닫는다
   - 재신청 규칙의 "APPROVED + 키 만료/폐기 → 201" 두 행: `IN_PROGRESS`에서 APPROVED를 빼고 api_key 상태를 확인. 테스트 `reapplyAfterApproved`의 기대값을 바꾼다
@@ -65,6 +73,7 @@
   - `@Scheduled` 만료 스케줄러(ACTIVE → EXPIRED), 폐기 API
   - 원문이 `toString`·로그에 안 남는지 테스트
 - [ ] "만료 키는 401" 확인은 12/21 `/open-api/**` 인증 필터 때. FR-07에서는 도메인·서비스 판정까지
+- [ ] FR-08 Open API에 넘길 것: **호출할 때마다 데이터셋이 PUBLISHED인지 확인**한다. 승인 시 확인(결정 I)은 승인 직후의 폐기까지 막지 못한다
 - [x] `tenant-isolation.md` "나중에 정할 것"의 FR-06 항목을 완료로 갱신 (12/20)
 
 ## 결정사항
@@ -86,12 +95,16 @@
 | 12/17 | A. 자기 테넌트 데이터셋 신청은 **400** (`IllegalArgumentException` → `INVALID_INPUT`) | 상태 문제가 아니라 요청 자체가 잘못됨 |
 | 12/17 | B. FR-06에서는 APPROVED를 일괄 "진행 중"(409)으로 본다. 키 만료·폐기 뒤 재신청은 FR-07에서 | api_key 테이블이 아직 없어 키 상태로 판단할 수 없다 |
 | 12/17 | C. 신청 응답에 데이터셋 이름을 넣지 않고 `datasetId`만 | Dataset 필터가 join에도 걸린다 (L3). 이름을 넣으려면 우회 쿼리가 하나 더 필요 |
-| 12/17 | D. 카탈로그·행 잠금 쿼리는 application 패키지의 `PublishedDatasetQuery`(JdbcTemplate)에 둔다 | dataset 기능 코드를 바꾸지 않는다. 필터 우회 경로를 한 클래스로 모은다 |
+| 12/17 | D. 카탈로그·행 잠금 쿼리는 apiapplication 패키지의 `PublishedDatasetQuery`(JdbcTemplate)에 둔다 | dataset 기능 코드를 바꾸지 않는다. 필터 우회 경로를 한 클래스로 모은다 |
 | 12/17 | E. 반려 사유는 앞뒤 공백을 뺀 기준 **1~500자** | |
 | 12/17 | F. 키 발급은 FR-07에서 `approve` 트랜잭션에 붙인다 | PR 분리 |
 | 12/17 | 동시 신청 방어는 데이터셋 행 `SELECT ... FOR UPDATE`, **트랜잭션의 첫 쿼리로** | MySQL REPEATABLE READ에서 일반 SELECT는 트랜잭션의 첫 일반 읽기 시점 스냅샷을 본다. 잠금 전에 일반 읽기가 있으면 잠금을 기다린 뒤에도 앞 요청의 신청을 못 보고 중복 저장한다 (결함 주입으로 확인) |
 | 12/17 | 신청 테넌트가 승인·반려하면 403, 제3 테넌트는 404 | 신청 테넌트는 이 신청을 이미 볼 수 있어 존재를 숨길 이유가 없다. 제3 테넌트에는 존재를 숨긴다 |
 | 12/17 | `ApiApplication`은 데이터셋·회원·테넌트를 `@ManyToOne` 대신 ID로 든다 | LAZY 로딩은 필터가 안 걸려 다른 테넌트 엔티티를 끌어올 여지가 생긴다. 다른 테넌트 엔티티를 읽을 일도 없다 |
+| 12/21 | G. 카탈로그에서 자기 테넌트 데이터셋은 뺀다 | 카탈로그는 신청할 대상을 찾는 화면이고, 자기 데이터셋은 신청할 수 없다(400). 자기 데이터는 `/api/datasets`로 본다 |
+| 12/21 | H. 패키지 이름 `com.datagate.apiapplication` | 도메인 이름 `application`이 계층 이름과 겹쳐 `application.application`이 됐다. FR-07의 `apikey`가 참조하기 전에 바꿈 |
+| 12/21 | I. 승인할 때 데이터셋이 PUBLISHED가 아니면 409. 반려는 허용. 폐기 시 대기 신청을 자동 반려하지는 않는다 | 폐기된 데이터셋에 키가 발급되는 것을 막는다. 자동 반려는 dataset 코드(`deprecate`)를 바꿔야 하고 기능 사이 결합이 생긴다 |
+| 12/21 | J. 신청 사유는 앞뒤 공백을 뺀 기준 1000자 이하 (선택) | 제한이 없으면 목록 응답(최대 100건)이 커진다. 활용 목적 설명이라 반려 사유(500)보다 길게 |
 
 ### 재신청 규칙
 
@@ -106,21 +119,21 @@
 
 ### 아직 안 정한 것
 
-- "남은 것"의 PR #31 확인 요청 4개
+- 없음 (FR-07 계획 때 새로 생기면 추가)
 
 ## 관련 파일 / 테이블
 
 - Notion "ERD 자세한 사항" 3-6 ApiApplication, 3-7 ApiKey
 - 테이블: `api_application` (V5)
-- `src/main/java/com/datagate/application/`
+- `src/main/java/com/datagate/apiapplication/`
   - `domain/ApiApplication`, `domain/ApplicationStatus`
   - `infra/ApiApplicationRepository`, `infra/PublishedDatasetQuery`
   - `application/ApiApplicationService`, `application/CatalogService`, `application/PageRanges`
   - `api/CatalogController`, `api/ApiApplicationController`, `api/MemberIds`, `api/dto/*`
-- 테스트 `src/test/java/com/datagate/application/`
+- 테스트 `src/test/java/com/datagate/apiapplication/`
   - `domain/ApiApplicationTest`, `infra/ApiApplicationFilterLearningTest`
   - `api/ApiApplicationIntegrationTest`, `application/ApiApplicationConcurrencyTest`
-- 다른 기능 코드는 바꾸지 않았다
+- 다른 기능 코드는 바꾸지 않았다. `ApiApplicationService`가 `dataset.infra.DatasetRepository`를 읽기만 한다 (결정 I)
 - FR-07 예정 패키지: `com.datagate.apikey`
 
 ## 주의사항

@@ -13,7 +13,8 @@
 - Spring Boot 4.2 / Java 21 / Gradle 프로젝트 초기 세팅
   - 의존성: webmvc, security, oauth2-resource-server, validation, actuator, data-jpa, flyway(+mysql), QueryDSL 7.8(OpenFeign 포크), data-redis, springdoc 3.2.1, p6spy starter 2.1.0, Testcontainers(MySQL), JaCoCo
   - 12/17 추가: Apache Commons CSV 1.14.1 (FR-04 CSV 업로드). Boot 4.2 의존성 관리에 없어 `ext.commonsCsvVersion`으로 버전 직접 지정
-- 도메인 패키지 구조: `tenant / member / auth / dataset / application / apikey / openapi / export / common`
+- 도메인 패키지 구조: `tenant / member / auth / dataset / apiapplication / apikey / openapi / export / common`
+  - 활용 신청 도메인은 `apiapplication` (12/21 변경, `application`은 계층 이름과 겹침. `api-application.md` 결정 H)
   - 각 도메인은 `domain / application / api / infra`로 나눈다
 - 프로필 분리
   - `application.yml`: 공통. `spring.profiles.default: local`, `open-in-view: false`, `ddl-auto: validate`, `default_batch_fetch_size: 100`
