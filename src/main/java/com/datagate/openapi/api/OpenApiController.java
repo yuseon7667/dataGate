@@ -1,6 +1,9 @@
 package com.datagate.openapi.api;
 
 import com.datagate.openapi.api.dto.OpenApiDatasetResponse;
+import com.datagate.openapi.api.dto.RowPageResponse;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.datagate.openapi.application.OpenApiDatasetService;
 import com.datagate.openapi.domain.OpenApiPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -30,5 +33,21 @@ public class OpenApiController {
     @GetMapping("/{datasetId}")
     public OpenApiDatasetResponse get(@AuthenticationPrincipal OpenApiPrincipal principal, @PathVariable long datasetId) {
         return OpenApiDatasetResponse.from(datasetService.get(principal, datasetId));
+    }
+
+    /**
+     * 행 조회 (row_no 오름차순, keyset 페이징). 예: {@code ?filter.station_nm=강남&size=100&cursor=...}
+     * <ul>
+     *   <li>필터: {@code filter.{std_name}=값}, 여러 개면 AND, 대소문자·공백까지 정확히 같아야 일치</li>
+     *   <li>size: 기본 100, 1~1000. cursor: 앞 응답의 nextCursor</li>
+     *   <li>400 알 수 없는 파라미터·중복·없는 컬럼·잘못된 size·cursor, 404 키의 데이터셋이 아니거나 PUBLISHED가 아님,
+     *       409 CURSOR_EXPIRED 페이지를 넘기는 사이 재업로드됨</li>
+     * </ul>
+     */
+    @GetMapping("/{datasetId}/rows")
+    public RowPageResponse rows(@AuthenticationPrincipal OpenApiPrincipal principal, @PathVariable long datasetId,
+                                @RequestParam MultiValueMap<String, String> params) {
+        RowQueryParams query = RowQueryParams.from(params);
+        return RowPageResponse.from(datasetService.rows(principal, datasetId, query.filters(), query.size(), query.cursor()));
     }
 }
