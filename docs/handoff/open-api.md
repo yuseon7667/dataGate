@@ -1,8 +1,8 @@
 # Open API 데이터 조회 (FR-08 진행 중)
 
-- 기준일: 2026-12-21 (main `95a3b8e`)
+- 기준일: 2026-12-21 (main `128af75`, PR A 머지 후)
 - 이슈: [#8](https://github.com/yuseon7667/dataGate/issues/8) [FR-08] Open API 데이터 조회 — 열림
-- 브랜치: `feat/fr-08-open-api-key-auth` (PR A)
+- 관련 PR: [#39](https://github.com/yuseon7667/dataGate/pull/39) FR-08 Open API 키 인증 — 머지됨 (squash, 12/21)
 - 일정 (Notion ①): 12/21 `/open-api/**` API 키 인증 필터 / 12/22 rows 조회 API: 동적 필터 + 커서 페이징
 
 ## 목표
@@ -19,12 +19,12 @@
 
 ## PR 계획
 
-- [ ] PR A `FR-08 Open API 키 인증`: `/open-api/**` 전용 SecurityFilterChain + API 키 인증 필터(401), 키의 데이터셋·PUBLISHED 확인(404), 동작 확인용 조회 API 1개
+- [x] PR A `FR-08 Open API 키 인증` (#39 머지): `/open-api/**` 전용 SecurityFilterChain + API 키 인증 필터(401), 키의 데이터셋·PUBLISHED 확인(404), 동작 확인용 조회 API 1개
 - [ ] PR B `FR-08 rows 조회 필터·커서 페이징`
 
 ## 완료된 것
 
-### PR A: Open API 키 인증 (구현·테스트 완료, 커밋 전)
+### PR A: Open API 키 인증 (PR #39, 12/21 머지)
 - `openapi/api/OpenApiSecurityConfig`: `/open-api/**` 전용 SecurityFilterChain(`@Order(1)`, `securityMatcher`). JWT는 받지 않는다
   - `ApiKeyAuthenticationFilter`(`X-API-Key`): 키가 맞을 때만 `ApiKeyAuthentication`을 넣고, 아니면 그냥 넘긴다 → `authenticated()`에서 막혀 EntryPoint가 401
   - 401은 EntryPoint 한 곳에서 만든다 (`AUTHENTICATION_FAILED`, "API 키가 없거나 올바르지 않습니다."). 헤더 없음·틀린 키·만료·폐기 본문 동일
@@ -42,7 +42,7 @@
 
 ## 남은 것
 
-- [ ] PR A 커밋·PR 생성 (사용자 확인 후)
+- [x] PR A [#39](https://github.com/yuseon7667/dataGate/pull/39) 머지 (12/21, `128af75`). 이슈 #8은 PR B에서 닫는다
 - [ ] PR B
 - [ ] 끝나면 `api-application.md`(넘길 것 2개), `tenant-isolation.md`(나중에 정할 것), `dataset.md`(재업로드 정책) 갱신
 
