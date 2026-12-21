@@ -61,7 +61,9 @@
 - [x] 다른 기능 handoff 반영 (12/17): `project-setup.md`(트랜잭션 매니저 교체, SecurityConfig 필터), `auth.md`(로그인과 필터), `dataset.md`, `member-roles.md`
 - [x] CLAUDE.md "테넌트 격리" 규칙에 필터가 안 걸리는 경로와 새 엔티티 규칙 추가 (12/17 승인·반영)
 - [ ] 나중에 정할 것
-  - FR-06 `api_application`: 다른 테넌트 회원이 신청하는 구조라 단순 `tenant_id` 필터가 맞지 않을 수 있다 → 12/17 결정: 두 테넌트 컬럼 기반 필터 (`api-application.md` 결정사항 ②)
+  - [x] FR-06 `api_application`: 두 테넌트 컬럼 필터 `:tenantId in (owner_tenant_id, applicant_tenant_id)`로 구현 (#31, 12/20).
+        같은 필터 이름에 엔티티별 조건을 다는 방식이라 트랜잭션 매니저 변경 없음.
+        다른 테넌트 Dataset을 읽는 필터 우회 경로는 `application/infra/PublishedDatasetQuery` 하나 (PUBLISHED만)
   - FR-08 Open API: API 키 요청에서 TenantContext를 무엇으로 채울지
   - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
 
@@ -109,6 +111,7 @@
 - **필터가 걸리지 않는 경로**: 테넌트 소유 엔티티를 이 경로로 조회하지 않는다. 써야 하면 이유를 주석과 PR에 쓴다
   - `findById`/`em.find`, `getReferenceById`, LAZY `@ManyToOne` 로딩
   - 네이티브 쿼리, `JdbcTemplate`(`DataRowJdbcRepository`)
+    - 허용된 예외: `PublishedDatasetQuery`(FR-06 공개 카탈로그·신청 대상 행 잠금). 다른 테넌트의 PUBLISHED 데이터셋 메타데이터만 읽는다 (`api-application.md` 결정 ①·D)
   - **트랜잭션 밖 쿼리 메서드**: 리포지토리 타입에 `@Transactional(readOnly = true)`가 없으면 해당
 - 새 테넌트 소유 엔티티를 만들면 `@Filter(name = TenantFilters.NAME, condition = TenantFilters.CONDITION)`을 달고, 리포지토리 타입에 `@Transactional(readOnly = true)`를 단다
 - TenantContext는 **트랜잭션을 시작하기 전에** 채운다. 이미 시작된 트랜잭션 안에서 채우면 다음 `getTransaction`(서비스·리포지토리 호출) 때 반영된다
