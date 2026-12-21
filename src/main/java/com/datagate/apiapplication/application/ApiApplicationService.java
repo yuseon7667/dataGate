@@ -7,7 +7,10 @@ import com.datagate.apiapplication.infra.PublishedDatasetQuery;
 import com.datagate.apiapplication.infra.PublishedDatasetQuery.LockedDataset;
 import com.datagate.common.error.BusinessException;
 import com.datagate.common.error.ForbiddenException;
+import com.datagate.common.error.InvalidStateException;
 import com.datagate.common.tenant.TenantContext;
+import com.datagate.dataset.domain.DatasetStatus;
+import com.datagate.dataset.infra.DatasetRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -39,12 +42,15 @@ public class ApiApplicationService {
 
     private final ApiApplicationRepository applicationRepository;
     private final PublishedDatasetQuery publishedDatasetQuery;
+    private final DatasetRepository datasetRepository;
     private final Clock clock;
 
     public ApiApplicationService(ApiApplicationRepository applicationRepository,
-                                 PublishedDatasetQuery publishedDatasetQuery, Clock clock) {
+                                 PublishedDatasetQuery publishedDatasetQuery,
+                                 DatasetRepository datasetRepository, Clock clock) {
         this.applicationRepository = applicationRepository;
         this.publishedDatasetQuery = publishedDatasetQuery;
+        this.datasetRepository = datasetRepository;
         this.clock = clock;
     }
 
@@ -82,11 +88,12 @@ public class ApiApplicationService {
      *
      * @throws BusinessException 404 제3 테넌트이거나 없는 신청
      * @throws ForbiddenException 403 신청 테넌트(소유 테넌트가 아님)
-     * @throws com.datagate.common.error.InvalidStateException 409 이미 처리된 신청
+     * @throws InvalidStateException 409 데이터셋이 PUBLISHED가 아님(신청 뒤 폐기됨), 이미 처리된 신청
      */
     @Transactional
     public ApiApplication approve(Long applicationId, Long reviewerId) {
         ApiApplication application = getReviewable(applicationId);
+        ensureDatasetPublished(application);
         application.approve(reviewerId, LocalDateTime.now(clock));
         return application;
     }
@@ -134,6 +141,22 @@ public class ApiApplicationService {
             throw new ForbiddenException();
         }
         return application;
+    }
+
+    /**
+     * 신청 뒤 데이터셋이 폐기(DEPRECATED)됐으면 승인하지 않는다. 쓸 수 없는 데이터셋에 키가 발급되는 것을 막는다.
+     * 반려는 막지 않는다 (폐기된 데이터셋의 대기 신청은 관리자가 반려로 정리한다).
+     *
+     * <p>승인자는 소유 테넌트라(getReviewable에서 확인) 테넌트 필터를 거치는 {@code findVisibleById}로 읽을 수 있다. 필터 우회가 필요 없다.
+     * 승인 직후의 폐기까지 막지는 못하므로, Open API(FR-08)는 호출 시점에 데이터셋 상태를 다시 확인해야 한다.
+     */
+    private void ensureDatasetPublished(ApiApplication application) {
+        boolean published = datasetRepository.findVisibleById(application.getDatasetId())
+                .map(dataset -> dataset.getStatus() == DatasetStatus.PUBLISHED)
+                .orElse(false);
+        if (!published) {
+            throw new InvalidStateException("공개 중(PUBLISHED)인 데이터셋이 아니라 승인할 수 없습니다.");
+        }
     }
 
     private static PageRequest latestFirst(int page, int size) {

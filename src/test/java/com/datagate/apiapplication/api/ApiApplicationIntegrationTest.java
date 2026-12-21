@@ -149,6 +149,17 @@ class ApiApplicationIntegrationTest {
         assertThat(applicationCount()).isZero();
     }
 
+    @Test
+    @DisplayName("신청 사유가 1000자를 넘으면 400, 저장 안 됨. 1000자는 허용")
+    void applyReasonLength() throws Exception {
+        apply(viewerC, published, "가".repeat(1001))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        assertThat(applicationCount()).isZero();
+
+        apply(viewerC, published, "가".repeat(1000)).andExpect(status().isCreated());
+    }
+
     // ---------- 재신청 규칙 (결정 ③, B) ----------
 
     @Test
@@ -274,6 +285,33 @@ class ApiApplicationIntegrationTest {
         approve(adminP, id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
         reject(adminP, id, "사유").andExpect(status().isConflict());
         assertThat(row(id)).containsEntry("status", "APPROVED");
+    }
+
+    @Test
+    @DisplayName("신청 뒤 데이터셋이 폐기되면 승인은 409 INVALID_STATE이고 상태 그대로, 반려는 된다")
+    void cannotApproveAfterDatasetDeprecated() throws Exception {
+        Long toApprove = applicationId(apply(viewerC, published, null));
+        Long toReject = applicationId(apply(ownerC, published, null));
+        mockMvc.perform(post("/api/datasets/{id}/deprecate", published).header("Authorization", "Bearer " + ownerP))
+                .andExpect(status().isOk());
+
+        approve(ownerP, toApprove)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        assertThat(row(toApprove)).containsEntry("status", "REQUESTED").containsEntry("lock_version", 0L);
+
+        reject(ownerP, toReject, "데이터셋 폐기").andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("데이터셋 상태 확인은 권한 확인 뒤: 폐기된 데이터셋이어도 제3 테넌트는 404, 신청 테넌트는 403")
+    void datasetCheckDoesNotLeakBeforeAuthorization() throws Exception {
+        Long id = applicationId(apply(viewerC, published, null));
+        mockMvc.perform(post("/api/datasets/{id}/deprecate", published).header("Authorization", "Bearer " + ownerP))
+                .andExpect(status().isOk());
+
+        approve(ownerT, id).andExpect(status().isNotFound());
+        approve(ownerC, id).andExpect(status().isForbidden());
     }
 
     // ---------- 목록 ----------

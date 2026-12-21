@@ -54,6 +54,17 @@ class ApiApplicationTest {
     }
 
     @Test
+    @DisplayName("신청 사유 길이 경계: 1000자는 허용, 1001자는 거부 (공백 제거 후 기준)")
+    void reasonLengthBoundary() {
+        String max = " " + "가".repeat(1000) + " ";
+        assertThat(new ApiApplication(DATASET, OWNER_TENANT, APPLICANT, APPLICANT_TENANT, max).getReason()).hasSize(1000);
+
+        assertThatThrownBy(() -> new ApiApplication(DATASET, OWNER_TENANT, APPLICANT, APPLICANT_TENANT, "가".repeat(1001)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("1000");
+    }
+
+    @Test
     @DisplayName("자기 테넌트 데이터셋에는 신청할 수 없다 (400)")
     void cannotApplyToOwnTenant() {
         assertThatThrownBy(() -> new ApiApplication(DATASET, OWNER_TENANT, APPLICANT, OWNER_TENANT, null))

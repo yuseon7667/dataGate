@@ -40,6 +40,9 @@ public class ApiApplication extends BaseTimeEntity {
 
     public static final int REJECT_REASON_MAX_LENGTH = 500;
 
+    /** 신청 사유 최대 길이. 활용 목적 설명이라 반려 사유보다 길게 둔다. utf8mb4로 최대 4000바이트라 TEXT에 들어간다. */
+    public static final int REASON_MAX_LENGTH = 1000;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -80,8 +83,8 @@ public class ApiApplication extends BaseTimeEntity {
     }
 
     /**
-     * @param reason 신청 사유 (선택). 공백뿐이면 없는 것으로 본다
-     * @throws IllegalArgumentException 400 필수 값이 없거나, 자기 테넌트 데이터셋에 신청 (결정 A)
+     * @param reason 신청 사유 (선택). 공백뿐이면 없는 것으로 본다. 앞뒤 공백을 뺀 기준 1000자 이하
+     * @throws IllegalArgumentException 400 자기 테넌트 데이터셋에 신청 (결정 A), 신청 사유 1000자 초과
      */
     public ApiApplication(Long datasetId, Long ownerTenantId, Long applicantId, Long applicantTenantId, String reason) {
         this.datasetId = Objects.requireNonNull(datasetId, "datasetId");
@@ -93,7 +96,19 @@ public class ApiApplication extends BaseTimeEntity {
             throw new IllegalArgumentException("자기 테넌트의 데이터셋에는 활용 신청을 할 수 없습니다.");
         }
         this.status = ApplicationStatus.REQUESTED;
-        this.reason = (reason == null || reason.isBlank()) ? null : reason.strip();
+        this.reason = normalizeReason(reason);
+    }
+
+    /** 신청 사유는 선택이다. 비어 있으면 null, 아니면 앞뒤 공백을 뺀 값 (1000자 이하). */
+    static String normalizeReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return null;
+        }
+        String normalized = reason.strip();
+        if (normalized.length() > REASON_MAX_LENGTH) {
+            throw new IllegalArgumentException("신청 사유는 " + REASON_MAX_LENGTH + "자 이하여야 합니다.");
+        }
+        return normalized;
     }
 
     /**
