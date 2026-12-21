@@ -64,7 +64,8 @@
   - [x] FR-06 `api_application`: 두 테넌트 컬럼 필터 `:tenantId in (owner_tenant_id, applicant_tenant_id)`로 구현 (#31, 12/20).
         같은 필터 이름에 엔티티별 조건을 다는 방식이라 트랜잭션 매니저 변경 없음.
         다른 테넌트 Dataset을 읽는 필터 우회 경로는 `apiapplication/infra/PublishedDatasetQuery` 하나 (PUBLISHED만)
-  - FR-08 Open API: API 키 요청에서 TenantContext를 무엇으로 채울지
+  - [x] FR-08 Open API: TenantContext를 채우지 않는다. 범위는 키의 dataset_id (#39·#41, 12/21).
+        필터 우회 경로 추가: `openapi/infra/OpenApiKeyLookup`(JPQL, TenantContext 있으면 거부), `OpenApiDatasetQuery`(JdbcTemplate, 모든 쿼리에 `status = 'PUBLISHED'`), `DataRowQuery`(JdbcTemplate, 모든 쿼리에 `dataset_id = ?`. PUBLISHED는 같은 트랜잭션에서 먼저 확인)
   - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
 
 ## 결정사항

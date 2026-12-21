@@ -105,8 +105,8 @@
 - [x] PR #31에서 확인 요청한 4개 결정·반영 (12/21, #33. 결정사항 G~J)
 - [x] FR-07 PR A `FR-07 API 키 발급` (#35 머지, 이슈 #6 닫힘)
 - [x] FR-07 PR B `FR-07 API 키 폐기·만료 스케줄러` (#37 머지, 이슈 #7 닫힘)
-- [ ] FR-08 Open API에 넘길 것: **만료·폐기 키는 401**. 키는 `ApiKeyGenerator.hash(원문)`으로 `key_hash`(UNIQUE)를 찾고 `ApiKey.isUsable(now)`로 판정한다 (상태가 아니라 시각 기준이라 스케줄러 전이어도 정확). 인증 필터에는 TenantContext가 없으니 해시로 찾는 쿼리를 새로 만들고 필터 우회 이유를 적는다
-- [ ] FR-08 Open API에 넘길 것: **호출할 때마다 데이터셋이 PUBLISHED인지 확인**한다. 승인 시 확인(결정 I)은 승인 직후의 폐기까지 막지 못한다
+- [x] FR-08 Open API에 넘길 것: **만료·폐기 키는 401**. 키는 `ApiKeyGenerator.hash(원문)`으로 `key_hash`(UNIQUE)를 찾고 `ApiKey.isUsable(now)`로 판정한다 (상태가 아니라 시각 기준이라 스케줄러 전이어도 정확). 인증 필터에는 TenantContext가 없으니 해시로 찾는 쿼리를 새로 만들고 필터 우회 이유를 적는다 → FR-08 #39에서 반영. `openapi/infra/OpenApiKeyLookup`이 key_hash로 찾고 `isUsable(now)`로 판정 (12/21)
+- [x] FR-08 Open API에 넘길 것: **호출할 때마다 데이터셋이 PUBLISHED인지 확인**한다. 승인 시 확인(결정 I)은 승인 직후의 폐기까지 막지 못한다 → FR-08 #39·#41에서 반영. 메타·행 조회 모두 `OpenApiDatasetQuery.findPublished`로 확인, 아니면 404 (12/21)
 - [x] `tenant-isolation.md` "나중에 정할 것"의 FR-06 항목을 완료로 갱신 (12/20)
 
 ## 결정사항
