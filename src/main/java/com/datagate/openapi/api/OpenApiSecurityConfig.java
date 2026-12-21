@@ -2,6 +2,7 @@ package com.datagate.openapi.api;
 
 import com.datagate.common.error.ErrorResponse;
 import com.datagate.openapi.application.ApiKeyAuthenticator;
+import com.datagate.openapi.application.RateLimiter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -32,7 +33,7 @@ public class OpenApiSecurityConfig {
 
     @Bean
     @Order(1)
-    SecurityFilterChain openApiSecurityFilterChain(HttpSecurity http, ApiKeyAuthenticator authenticator,
+    SecurityFilterChain openApiSecurityFilterChain(HttpSecurity http, ApiKeyAuthenticator authenticator, RateLimiter rateLimiter,
                                                    JsonMapper jsonMapper) throws Exception {
         http
                 .securityMatcher("/open-api/**")
@@ -42,7 +43,9 @@ public class OpenApiSecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(unauthorized(jsonMapper)))
-                .addFilterBefore(new ApiKeyAuthenticationFilter(authenticator), AnonymousAuthenticationFilter.class);
+                .addFilterBefore(new ApiKeyAuthenticationFilter(authenticator), AnonymousAuthenticationFilter.class)
+                // FR-09: 인증 바로 다음에 사용량 제한. 인증된 키만 센다
+                .addFilterAfter(new RateLimitFilter(rateLimiter, jsonMapper), ApiKeyAuthenticationFilter.class);
         return http.build();
     }
 

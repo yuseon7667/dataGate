@@ -29,6 +29,11 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  data:
+    redis:
+      # 명령 타임아웃. 기본값은 60초(학습 테스트로 확인). Redis가 느려지면 요청마다 그만큼 기다리므로 짧게 두고,
+      # 넘기면 사용량 제한은 통과(fail-open)한다 (FR-09). Redis는 앱과 같은 호스트라 정상 응답은 1ms 미만
+      timeout: 200ms
 
 datagate:
   upload:
@@ -36,6 +41,13 @@ datagate:
   api-key:
     # 만료된 ACTIVE 키를 EXPIRED로 바꾸는 주기 (FR-07). 사용 가능 여부는 expires_at으로 판단하므로 상태 동기화용이라 1시간이면 충분하다
     expire-cron: "0 0 * * * *"
+  rate-limit:
+    # Open API 하루 호출 한도 (FR-09). 키별로 세고, 키를 신청한 테넌트의 요금제를 따른다. 모든 요금제에 1 이상이 있어야 앱이 뜬다
+    zone: Asia/Seoul   # 하루의 경계. 서버(JVM) 시간대와 상관없이 한국 자정에 다시 채워진다
+    daily-limits:
+      FREE: 1000
+      BASIC: 10000
+      PRO: 100000
 
 jwt:
   access-token-validity: 1h   # secret은 프로필별 파일에서 환경변수로 받는다

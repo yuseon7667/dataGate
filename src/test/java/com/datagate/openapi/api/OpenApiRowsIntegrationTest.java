@@ -7,6 +7,7 @@ import com.datagate.openapi.domain.OpenApiPrincipal;
 import com.datagate.openapi.domain.RowFilters;
 import com.datagate.openapi.support.JdbcStatementCounter;
 import com.datagate.openapi.support.OpenApiFixture;
+import com.datagate.tenant.domain.TenantPlan;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -279,7 +280,7 @@ class OpenApiRowsIntegrationTest {
     void queryCount() {
         long keyId = jdbcTemplate.queryForObject(
                 "SELECT k.id FROM api_key k JOIN api_application a ON a.id = k.application_id WHERE a.dataset_id = ?", Long.class, dataset);
-        OpenApiPrincipal principal = new OpenApiPrincipal(keyId, dataset);
+        OpenApiPrincipal principal = new OpenApiPrincipal(keyId, dataset, TenantPlan.FREE);
 
         var all = statementCounter.count(() -> datasetService.rows(principal, dataset, RowFilters.none(), 1000, null));
         var filtered = statementCounter.count(() -> datasetService.rows(principal, dataset,
