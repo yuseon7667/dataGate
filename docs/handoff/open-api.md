@@ -1,9 +1,9 @@
-# Open API 데이터 조회 (FR-08 진행 중)
+# Open API 데이터 조회 (FR-08 완료)
 
-- 기준일: 2026-12-21 (main `128af75`, PR A 머지 후)
-- 이슈: [#8](https://github.com/yuseon7667/dataGate/issues/8) [FR-08] Open API 데이터 조회 — 열림
-- 관련 PR: [#39](https://github.com/yuseon7667/dataGate/pull/39) FR-08 Open API 키 인증 — 머지됨 (squash, 12/21)
-- 일정 (Notion ①): 12/21 `/open-api/**` API 키 인증 필터 / 12/22 rows 조회 API: 동적 필터 + 커서 페이징
+- 기준일: 2026-12-21 (main `0b2a48f`, PR B 머지 후)
+- 이슈: [#8](https://github.com/yuseon7667/dataGate/issues/8) [FR-08] Open API 데이터 조회 — 닫힘 (#41)
+- 관련 PR: [#39](https://github.com/yuseon7667/dataGate/pull/39) FR-08 Open API 키 인증 — 머지됨 (squash, 12/21), [#41](https://github.com/yuseon7667/dataGate/pull/41) FR-08 rows 조회 필터·커서 페이징 — 머지됨 (squash, 12/21)
+- 일정 (Notion ①): 12/21 `/open-api/**` API 키 인증 필터 / 12/22 rows 조회 API: 동적 필터 + 커서 페이징. 둘 다 12/21에 끝냄 (12/22는 하루 앞당김)
 
 ## 목표
 
@@ -20,7 +20,7 @@
 ## PR 계획
 
 - [x] PR A `FR-08 Open API 키 인증` (#39 머지): `/open-api/**` 전용 SecurityFilterChain + API 키 인증 필터(401), 키의 데이터셋·PUBLISHED 확인(404), 동작 확인용 조회 API 1개
-- [ ] PR B `FR-08 rows 조회 필터·커서 페이징`
+- [x] PR B `FR-08 rows 조회 필터·커서 페이징` (#41 머지)
 
 ## 완료된 것
 
@@ -40,7 +40,7 @@
 - 결함 주입: `isUsable` 필터 제거(3 실패), 키 데이터셋 확인 제거(1 실패), `status = 'PUBLISHED'` 조건 제거(1 실패) → 모두 잡음
 - 전체 `./gradlew test` 410개 통과, JaCoCo 라인 97.4% (1038/1066)
 
-### PR B: rows 조회 필터·커서 페이징 (구현·테스트 완료, 커밋 전, 브랜치 `feat/fr-08-open-api-rows`)
+### PR B: rows 조회 필터·커서 페이징 (PR #41, 12/21 머지)
 - 학습 테스트 `JsonValueComparisonLearningTest` 7 (계획 확정 전에 먼저 실행): JSON_UNQUOTE 결과는 `utf8mb4_bin`이고 대소문자는 구분하지만 **PAD SPACE라 뒤 공백을 무시**한다 → `COLLATE utf8mb4_0900_bin`(NO PAD)으로 정확히 비교 (결정 B-I)
 - API `GET /open-api/v1/datasets/{datasetId}/rows?filter.{std_name}=값&size=&cursor=`
   - 200 `{datasetId, datasetVersion, rows[{rowNo, values{std_name: 값}}], size, hasNext, nextCursor}`. values는 컬럼 순서, nextCursor는 마지막 페이지에서 null
@@ -67,8 +67,9 @@
 ## 남은 것
 
 - [x] PR A [#39](https://github.com/yuseon7667/dataGate/pull/39) 머지 (12/21, `128af75`). 이슈 #8은 PR B에서 닫는다
-- [ ] PR B 커밋·PR 생성 (사용자 확인 후, `Closes #8`)
-- [ ] 끝나면 `api-application.md`(넘길 것 2개), `tenant-isolation.md`(나중에 정할 것), `dataset.md`(재업로드 정책) 갱신
+- [x] PR B [#41](https://github.com/yuseon7667/dataGate/pull/41) 머지 (12/21, `0b2a48f`). 이슈 #8 닫힘
+- [x] Notion ① 12/22 항목에 "QueryDSL 대신 JdbcTemplate" 메모 추가 (12/21)
+- [x] `api-application.md`(넘길 것 2개), `tenant-isolation.md`(나중에 정할 것) 갱신, `dataset.md`에 재업로드 정책 보류와 검토 메모 추가 (12/21)
 
 ## 결정사항
 
@@ -82,7 +83,7 @@
 | 12/21 | 6. 필터 연산자는 std_name **같음(eq)만, AND 결합** | 완료 기준을 가장 작게 충족. 범위 검색은 필요해지면 |
 | 12/21 | 7. 커서는 `row_no` keyset + `dataset_version`을 담은 불투명 커서(Base64). 버전이 바뀌면 409 | offset은 뒤 페이지로 갈수록 느리다. PK `(dataset_id, row_no)`를 그대로 탄다. 재업로드 중간에 섞인 페이지를 주지 않는다 |
 | 12/21 | 8. 응답 값은 원본 문자열 그대로 | 적재 결정(payload는 원본 문자열)과 같다. 타입 변환은 범위를 키운다 |
-| 12/21 | 9. PUBLISHED 재업로드 컬럼 변경 정책은 보류. 이번에는 커서 409만 | 7번으로 페이지 사이 섞임은 막는다. 컬럼 변경 거부는 dataset 기능 코드를 바꿔야 한다 |
+| 12/21 | 9. PUBLISHED 재업로드 컬럼 변경 정책은 보류 (12/21 사용자 재확인). 이번에는 커서 409만. 검토 내용은 `dataset.md` "보류: PUBLISHED 재업로드 정책" | 7번으로 페이지 사이 섞임은 막는다. 컬럼 변경 거부는 dataset 기능 코드를 바꿔야 한다 |
 | 12/21 | 10. Open API용 Dataset 필터 우회 쿼리는 **openapi 패키지의 새 클래스** `OpenApiDatasetQuery`(JdbcTemplate). 모든 쿼리에 `status = 'PUBLISHED'` | apiapplication 코드를 바꾸지 않고 openapi → apiapplication 의존을 만들지 않는다. 상태 확인과 조회를 한 쿼리로. 우회 경로는 `PublishedDatasetQuery`(카탈로그·신청)와 이것 2곳 |
 | 12/21 | 11. PR A의 조회 API는 데이터셋 메타 `GET /open-api/v1/datasets/{datasetId}` (이름·버전·행 수·컬럼 stdName·dataType) | 이용자가 PR B 필터에 쓸 std_name을 여기서 안다 |
 
