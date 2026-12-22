@@ -66,6 +66,8 @@
         다른 테넌트 Dataset을 읽는 필터 우회 경로는 `apiapplication/infra/PublishedDatasetQuery` 하나 (PUBLISHED만)
   - [x] FR-08 Open API: TenantContext를 채우지 않는다. 범위는 키의 dataset_id (#39·#41, 12/21).
         필터 우회 경로 추가: `openapi/infra/OpenApiKeyLookup`(JPQL, TenantContext 있으면 거부), `OpenApiDatasetQuery`(JdbcTemplate, 모든 쿼리에 `status = 'PUBLISHED'`), `DataRowQuery`(JdbcTemplate, 모든 쿼리에 `dataset_id = ?`. PUBLISHED는 같은 트랜잭션에서 먼저 확인)
+  - [x] FR-10 사용량: `usage_daily`에 두 테넌트 컬럼 + 같은 `in` 필터 조건 (#46, 12/22). 조회는 엔티티 + 필터.
+        필터 우회 경로 추가: `usage/infra/JdbcUsageDailyStore`(JdbcTemplate, 집계 배치 전용. `api_key`에서 두 테넌트 id를 읽어 upsert. `UsageAggregationService`가 TenantContext가 있으면 거부)
   - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
 
 ## 결정사항
@@ -113,6 +115,7 @@
   - `findById`/`em.find`, `getReferenceById`, LAZY `@ManyToOne` 로딩
   - 네이티브 쿼리, `JdbcTemplate`(`DataRowJdbcRepository`)
     - 허용된 예외: `PublishedDatasetQuery`(FR-06 공개 카탈로그·신청 대상 행 잠금). 다른 테넌트의 PUBLISHED 데이터셋 메타데이터만 읽는다 (`api-application.md` 결정 ①·D)
+    - 허용된 예외: `JdbcUsageDailyStore`(FR-10 집계 배치). TenantContext 없이만 실행 (`usage.md`)
   - **트랜잭션 밖 쿼리 메서드**: 리포지토리 타입에 `@Transactional(readOnly = true)`가 없으면 해당
 - 새 테넌트 소유 엔티티를 만들면 `@Filter(name = TenantFilters.NAME, condition = TenantFilters.CONDITION)`을 달고, 리포지토리 타입에 `@Transactional(readOnly = true)`를 단다
 - TenantContext는 **트랜잭션을 시작하기 전에** 채운다. 이미 시작된 트랜잭션 안에서 채우면 다음 `getTransaction`(서비스·리포지토리 호출) 때 반영된다
