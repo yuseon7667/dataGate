@@ -45,6 +45,25 @@ class RedisRateLimitCounterTest {
     }
 
     @Test
+    @DisplayName("FR-10 읽기: keyPattern은 rate:*:{yyyyMMdd}, parseApiKeyId는 key()가 만든 키에서 ID를 되찾는다")
+    void keyPatternAndParseRoundTrip() {
+        assertThat(RedisRateLimitCounter.keyPattern(DAY)).isEqualTo("rate:*:20261223");
+        assertThat(RedisRateLimitCounter.parseApiKeyId(RedisRateLimitCounter.key(42L, DAY), DAY)).hasValue(42L);
+        assertThat(RedisRateLimitCounter.parseApiKeyId(RedisRateLimitCounter.key(Long.MAX_VALUE, DAY), DAY)).hasValue(Long.MAX_VALUE);
+    }
+
+    @Test
+    @DisplayName("FR-10 읽기: MATCH의 *가 맞춘 다른 모양의 키·다른 날짜는 empty")
+    void parseRejectsOtherShapes() {
+        for (String key : new String[]{
+                "rate:20261223", "rate::20261223", "rate:abc:20261223", "rate:1:2:20261223", "rate:-1:20261223",
+                "rate:0:20261223", "rate:٣:20261223", "rate:99999999999999999999:20261223", "rate:1:20261222",
+                "learn:1:20261223", "rate:1:20261223:x", null}) {
+            assertThat(RedisRateLimitCounter.parseApiKeyId(key, DAY)).as(String.valueOf(key)).isEmpty();
+        }
+    }
+
+    @Test
     @DisplayName("한도 3: 1, 2, 3 다음 REJECTED, 저장된 값은 3 (거부는 세지 않음)")
     void stopsAtLimit() {
         assertThat(counter.incrementIfBelow(apiKeyId, DAY, 3)).isEqualTo(1);

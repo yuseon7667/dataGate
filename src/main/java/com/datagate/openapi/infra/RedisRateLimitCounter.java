@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.OptionalLong;
 
 /**
  * Redis 카운터 (FR-09). 키 {@code rate:{apiKeyId}:{yyyyMMdd}}, 값은 그날 허용된 호출 수.
@@ -19,7 +20,8 @@ import java.util.List;
  * (학습 테스트 {@code RedisRateLimitLearningTest}에서 20개 동시 실행으로 확인).
  *
  * <p>하루의 경계는 키의 날짜가 정한다. TTL(48시간)은 청소용이며, FR-10 집계 배치가 전날 키를 읽을 수 있게 하루보다 길게 둔다.
- * <b>키 형식과 TTL은 FR-10과의 약속이다. 바꾸면 docs/handoff/rate-limit.md도 고친다.</b>
+ * <b>키 형식과 TTL은 FR-10과의 약속이다. 바꾸면 docs/handoff/rate-limit.md·usage.md도 고친다.</b>
+ * 형식을 만들고 읽는 곳은 이 클래스 하나다: {@link #key}(쓰기), {@link #keyPattern}·{@link #parseApiKeyId}(FR-10 집계가 읽기).
  */
 @Component
 public class RedisRateLimitCounter implements RateLimitCounter {
@@ -47,6 +49,36 @@ public class RedisRateLimitCounter implements RateLimitCounter {
 
     public static String key(long apiKeyId, LocalDate date) {
         return KEY_PREFIX + apiKeyId + ":" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
+    }
+
+    /** 그날의 모든 키를 찾는 SCAN MATCH 패턴 {@code rate:*:{yyyyMMdd}} (FR-10 집계 배치). */
+    public static String keyPattern(LocalDate date) {
+        return KEY_PREFIX + "*:" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
+    }
+
+    /**
+     * {@link #key}가 만든 그날의 키에서 apiKeyId를 꺼낸다 (FR-10). 형식이 다르면 empty.
+     * MATCH의 {@code *}는 {@code :}나 숫자 아닌 문자도 맞추므로 SCAN 결과를 여기서 다시 확인한다.
+     */
+    public static OptionalLong parseApiKeyId(String key, LocalDate date) {
+        String suffix = ":" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
+        if (key == null || !key.startsWith(KEY_PREFIX) || !key.endsWith(suffix)
+                || key.length() <= KEY_PREFIX.length() + suffix.length()) {
+            return OptionalLong.empty();
+        }
+        String id = key.substring(KEY_PREFIX.length(), key.length() - suffix.length());
+        for (int i = 0; i < id.length(); i++) {
+            char c = id.charAt(i);
+            if (c < '0' || c > '9') {
+                return OptionalLong.empty();
+            }
+        }
+        try {
+            long value = Long.parseLong(id);
+            return value > 0 ? OptionalLong.of(value) : OptionalLong.empty();
+        } catch (NumberFormatException e) {
+            return OptionalLong.empty();
+        }
     }
 
     @Override
