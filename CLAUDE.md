@@ -40,6 +40,7 @@ com.datagate
 ├─ dataset               # Dataset, DatasetColumn, DataRow, CSV 적재
 ├─ apiapplication / apikey  # 활용 신청, API 키 발급·만료·폐기 (application은 계층 이름과 겹쳐 apiapplication)
 ├─ openapi               # 외부 조회 API, API 키 인증 필터, rate limit
+├─ usage                 # 키별 일일 사용량 집계 배치·조회 (FR-10)
 ├─ export                # ExportJob, 비동기 다운로드 worker
 └─ common                # 보안, 예외 처리, 테넌트 필터, 공통 설정
 ```
@@ -80,7 +81,7 @@ com.datagate
 ## 세션 규칙 (기능별 분리)
 
 - 한 세션은 하나의 기능만 다룬다. 기능별 진행 상황은 `docs/handoff/<기능>.md`에 있다.
-  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`, `tenant-isolation`, `api-application`, `open-api`, `rate-limit`
+  - 현재 기능: `project-setup`, `auth`, `member-roles`, `dataset`, `tenant-isolation`, `api-application`, `open-api`, `rate-limit`, `usage`
 - 세션을 시작하면 해당 handoff 문서를 먼저 읽고, 남은 작업부터 이어간다.
 - 다른 기능의 코드 수정이 필요해 보이면 직접 고치지 말고 먼저 알려 준다.
 - 세션을 마칠 때(또는 내가 요청할 때) 해당 handoff 문서를 최신 상태로 갱신한다.
