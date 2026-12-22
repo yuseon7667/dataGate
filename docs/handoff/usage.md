@@ -1,7 +1,8 @@
-# 사용량 집계 (FR-10, 구현 완료 · PR 리뷰 중)
+# 사용량 집계 (FR-10 완료)
 
-- 기준일: 2026-12-22 (브랜치 `feat/fr-10-usage`, main `3c5ab0b`에서 분기). PR 올림, 머지 전
-- 이슈: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (라벨: 3주, **선택**)
+- 기준일: 2026-12-22 (main `5bedaf7`, PR #46 머지 후). **FR-10 세션 종료**
+- 관련 PR: [#46](https://github.com/yuseon7667/dataGate/pull/46) FR-10 API 키 일일 사용량 집계·조회 — 머지됨 (squash, 12/22). CLAUDE.md 기능 목록 추가 커밋도 이 PR에 포함
+- 이슈: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (라벨: 3주, **선택**) — 닫힘 (#46)
 - 일정 (Notion ①): 12/24(목) rate limit 경계값 테스트, usage_daily 집계 배치 (FR-10). 경계값 테스트는 FR-09에서 12/21에 끝냄. 12/26부터 FR-11(필수)
 - 완료 기준 (Notion ③): **키별 일일 호출 수 저장·조회**. 이를 넘는 기능은 제안만 한다 (아래 "범위 밖")
 
@@ -21,8 +22,8 @@ FR-09가 Redis에 세는 키별 일일 호출 수를 MySQL `usage_daily`로 옮�
 - [x] 계획 확정 (12/22, 추천안 전부 채택. C(rate-limit 코드 수정)·D 사용자 허락)
 - [x] 학습 테스트 9개 (SCAN 5, upsert 4)
 - [x] 구현·테스트·결함 주입 (12/22)
-- [x] 커밋·PR `FR-10 API 키 일일 사용량 집계·조회` (CLAUDE.md chore 커밋 포함). 머지되면 이슈 #11 자동으로 닫힘
-- [ ] 머지 뒤 `rate-limit.md` "남은 것"의 FR-10 항목 체크, `tenant-isolation.md` 필터 우회 경로에 `JdbcUsageDailyStore` 추가
+- [x] 커밋·PR `FR-10 API 키 일일 사용량 집계·조회` (CLAUDE.md chore 커밋 포함) — #46 머지 (12/22), 이슈 #11 닫힘
+- [x] 머지 뒤 `rate-limit.md` "남은 것"의 FR-10 항목 체크, `tenant-isolation.md` 필터 우회 경로에 `JdbcUsageDailyStore` 추가 (chore PR, 12/22)
 
 ## 완료된 것
 
@@ -96,8 +97,8 @@ FR-09가 Redis에 세는 키별 일일 호출 수를 MySQL `usage_daily`로 옮�
 
 ## 남은 것
 
-- [ ] PR 머지 (`docs/ai-log.md`는 넣지 않았다)
-- [ ] PR 머지 뒤 다른 기능 handoff 반영: `rate-limit.md`(FR-10 항목 완료, `RedisRateLimitCounter` 추가 메서드), `tenant-isolation.md`(필터 우회 경로)
+- [x] PR #46 머지 (12/22). `docs/ai-log.md`는 넣지 않았다 (주말 chore PR)
+- [x] 다른 기능 handoff 반영 (chore PR, 12/22): `rate-limit.md`(FR-10 항목 완료, `RedisRateLimitCounter` 추가 메서드), `tenant-isolation.md`(필터 우회 경로)
 - [ ] (확인 안 함) cron이 실제 시각에 도는지. FR-07과 같이 생략
 - [ ] (확인 안 함) docker-compose Redis 영속화 설정: `docker compose exec redis redis-cli CONFIG GET save` / `CONFIG GET appendonly`. 볼륨이 없어 `docker compose down`이면 확실히 사라진다. 운영 compose는 4주차에 정한다
 

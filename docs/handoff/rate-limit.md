@@ -3,7 +3,7 @@
 - 기준일: 2026-12-22 (main `6ff747b`, PR #44 머지 후). **FR-09 세션 종료**
 - 이슈: [#9](https://github.com/yuseon7667/dataGate/issues/9) [FR-09] 사용량 제한 — 닫힘 (#43). 중복 이슈 #10은 12/21 닫음 ("#9와 중복")
 - 관련 PR: [#43](https://github.com/yuseon7667/dataGate/pull/43) FR-09 Open API 사용량 제한 — 머지됨 (squash, 12/22). CLAUDE.md 기능 목록 추가 커밋도 이 PR에 포함 / [#44](https://github.com/yuseon7667/dataGate/pull/44) 인수인계 문서 반영 — 머지됨 (12/22)
-- 다음 기능: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (선택) — 아래 "FR-10에 넘길 것"
+- 다음 기능: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (선택) — 아래 "FR-10에 넘길 것" — 완료 (#46, 12/22). 자세한 건 `usage.md`
 - 일정 (Notion ①): 12/23 Redis rate limit(INCR + TTL), 429 + X-RateLimit-Remaining (FR-09) / 12/24 rate limit 경계값 테스트, usage_daily 집계 배치 (FR-10). FR-09는 경계값 테스트까지 12/21~22에 끝냄. Notion ① 12/23 항목에는 메모를 남기지 않기로 함 (12/22 사용자 결정)
 
 ## 목표
@@ -62,7 +62,7 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 - [x] PR #43 머지 (12/22), 이 문서·`open-api.md` 갱신 (#44, 12/22)
 - [x] `docs/ai-log.md` W52 FR-09 항목 작성 (12/22). **커밋하지 않음**: 주말 회고(12/27) 때 그 주 항목과 함께 chore PR로 올린다 (사용자 결정)
 - [ ] 4주차 k6 측정(NFR-03) 때 한도 처리: prod 설정에서 한도를 크게 덮어쓰거나 측정용 PRO 테넌트. VU 50 × 5분은 PRO 100,000도 넘을 수 있다
-- [ ] (FR-10) 다음 날 `rate:*:{어제}` 키를 SCAN으로 읽어 `usage_daily`에 upsert → 아래 "FR-10에 넘길 것"
+- [x] (FR-10) 다음 날 `rate:*:{어제}` 키를 SCAN으로 읽어 `usage_daily`에 upsert → #46에서 구현 (12/22). 매시 10분 덮어쓰기 upsert, 0행은 저장하지 않음
 
 ## FR-10에 넘길 것
 
@@ -75,6 +75,8 @@ FR-10(사용량 집계, 선택)은 새 세션·새 handoff 문서(`usage`)에서
 - 키 목록은 `KEYS`가 아니라 `SCAN`으로 읽는다 (`KEYS`는 Redis를 멈춘다). 키 형식을 만드는 곳은 `RedisRateLimitCounter.key(apiKeyId, date)` 하나다
 - Redis 장애로 통과(fail-open)한 호출은 세지 않았으니 그동안의 집계는 실제보다 적다
 - Redis가 재시작되면 메모리 값이 사라질 수 있다 (docker-compose Redis에 영속화 설정을 했는지는 확인하지 않았다)
+
+→ FR-10 반영 (#46): `RedisRateLimitCounter`에 `keyPattern(date)`·`parseApiKeyId(key, date)` 추가 (FR-10 세션에서 사용자 허락). 키를 만드는 곳과 읽는 곳이 모두 이 클래스다
 
 ## 결정사항
 
@@ -112,7 +114,7 @@ FR-10(사용량 집계, 선택)은 새 세션·새 handoff 문서(`usage`)에서
 ## 주의사항
 
 - Lua 스크립트를 Java 명령 여러 개(GET → INCR → EXPIRE)로 쪼개지 않는다. 동시성 테스트가 깨진다
-- Redis 키 형식·TTL을 바꾸면 FR-10 배치도 바꿔야 한다 (`RedisRateLimitCounter` 주석)
+- Redis 키 형식·TTL을 바꾸면 FR-10 배치도 바꿔야 한다 (`RedisRateLimitCounter` 주석). `keyPattern`·`parseApiKeyId`도 같이 바꾸고 `usage` 테스트를 돌린다. 배치는 매시 재시도라 TTL을 24시간 아래로 줄이면 어제 키를 놓친다
 - 하루 경계는 `datagate.rate-limit.zone`이다. `Clock`의 시간대(JVM 기본)를 쓰지 않는다
 - `RateLimitFilter`는 `@Component`로 만들지 않는다
 - fail-open에서 `RuntimeException` 전체를 잡지 않는다. 버그가 "Redis 장애"로 숨는다
