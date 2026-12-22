@@ -35,6 +35,6 @@ public class ApiKeyAuthenticator {
         LocalDateTime now = LocalDateTime.now(clock);
         return keyLookup.findByHash(ApiKeyGenerator.hash(rawKey))
                 .filter(match -> match.apiKey().isUsable(now))
-                .map(match -> new OpenApiPrincipal(match.apiKey().getId(), match.datasetId()));
+                .map(match -> new OpenApiPrincipal(match.apiKey().getId(), match.datasetId(), match.plan()));
     }
 }

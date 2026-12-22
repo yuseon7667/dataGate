@@ -115,6 +115,8 @@
 
 ## 주의사항
 
+- **FR-09(rate-limit)에서 바꾼 것** (12/21, 사용자 허락): `OpenApiKeyLookup`이 신청 테넌트를 조인해 `t.plan`도 읽고, `OpenApiPrincipal`에 `plan`이 추가됐다. `OpenApiSecurityConfig`에 `RateLimitFilter`가 인증 필터 다음에 붙는다. 자세한 내용은 `rate-limit.md`
+
 - API 키 원문은 로그·예외 메시지·toString에 남기지 않는다
 - Open API 경로에서는 TenantContext가 비어 있다 = 테넌트 필터가 꺼져 있다. 엔티티 조회를 새로 넣을 때 범위(dataset_id)를 직접 건다
 - 데이터 조회에는 경로의 ID가 아니라 `OpenApiPrincipal.datasetId`(키의 데이터셋)를 넘긴다
