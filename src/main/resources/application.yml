@@ -48,6 +48,10 @@ datagate:
       FREE: 1000
       BASIC: 10000
       PRO: 100000
+  usage:
+    # 어제(rate-limit.zone 기준) Redis 사용량을 usage_daily로 옮기는 주기 (FR-10). 매시 10분.
+    # 어제 키는 빨라야 오늘 24:00에 만료(TTL 48h)되므로 오늘 안에 24번 시도하는 셈이고, upsert라 여러 번 돌려도 결과가 같다
+    aggregate-cron: "0 10 * * * *"
 
 jwt:
   access-token-validity: 1h   # secret은 프로필별 파일에서 환경변수로 받는다

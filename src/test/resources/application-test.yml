@@ -12,3 +12,6 @@ jwt:
 datagate:
   api-key:
     expire-cron: "-"
+  # 사용량 집계도 끈다. 테스트가 UsageAggregationService.aggregate(date)를 직접 부른다
+  usage:
+    aggregate-cron: "-"
