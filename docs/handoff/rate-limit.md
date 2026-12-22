@@ -1,10 +1,10 @@
 # 사용량 제한 (FR-09 완료)
 
-- 기준일: 2026-12-22 (main `dec2e7e`, PR #43 머지 후)
+- 기준일: 2026-12-22 (main `6ff747b`, PR #44 머지 후). **FR-09 세션 종료**
 - 이슈: [#9](https://github.com/yuseon7667/dataGate/issues/9) [FR-09] 사용량 제한 — 닫힘 (#43). 중복 이슈 #10은 12/21 닫음 ("#9와 중복")
-- 관련 PR: [#43](https://github.com/yuseon7667/dataGate/pull/43) FR-09 Open API 사용량 제한 — 머지됨 (squash, 12/22). CLAUDE.md 기능 목록 추가 커밋도 이 PR에 포함
-- 다음 기능: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (선택) — 이번 범위 아님
-- 일정 (Notion ①): 12/23 Redis rate limit(INCR + TTL), 429 + X-RateLimit-Remaining (FR-09) / 12/24 rate limit 경계값 테스트, usage_daily 집계 배치 (FR-10). FR-09는 경계값 테스트까지 12/21에 끝냄
+- 관련 PR: [#43](https://github.com/yuseon7667/dataGate/pull/43) FR-09 Open API 사용량 제한 — 머지됨 (squash, 12/22). CLAUDE.md 기능 목록 추가 커밋도 이 PR에 포함 / [#44](https://github.com/yuseon7667/dataGate/pull/44) 인수인계 문서 반영 — 머지됨 (12/22)
+- 다음 기능: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (선택) — 아래 "FR-10에 넘길 것"
+- 일정 (Notion ①): 12/23 Redis rate limit(INCR + TTL), 429 + X-RateLimit-Remaining (FR-09) / 12/24 rate limit 경계값 테스트, usage_daily 집계 배치 (FR-10). FR-09는 경계값 테스트까지 12/21~22에 끝냄. Notion ① 12/23 항목에는 메모를 남기지 않기로 함 (12/22 사용자 결정)
 
 ## 목표
 
@@ -24,6 +24,7 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 - [x] 학습 테스트 `RedisRateLimitLearningTest` 9개
 - [x] 구현·테스트·결함 주입 (12/21)
 - [x] PR [#43](https://github.com/yuseon7667/dataGate/pull/43) `FR-09 Open API 사용량 제한` 머지 (12/22, `dec2e7e`). 이슈 #9 닫힘
+- [x] PR [#44](https://github.com/yuseon7667/dataGate/pull/44) 인수인계 문서 반영 머지 (12/22, `6ff747b`)
 
 ## 완료된 것
 
@@ -58,9 +59,22 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 
 ## 남은 것
 
-- [x] PR #43 머지 (12/22), 이 문서·`open-api.md` 갱신 (12/22)
+- [x] PR #43 머지 (12/22), 이 문서·`open-api.md` 갱신 (#44, 12/22)
+- [x] `docs/ai-log.md` W52 FR-09 항목 작성 (12/22). **커밋하지 않음**: 주말 회고(12/27) 때 그 주 항목과 함께 chore PR로 올린다 (사용자 결정)
 - [ ] 4주차 k6 측정(NFR-03) 때 한도 처리: prod 설정에서 한도를 크게 덮어쓰거나 측정용 PRO 테넌트. VU 50 × 5분은 PRO 100,000도 넘을 수 있다
-- [ ] (FR-10) 다음 날 `rate:*:{어제}` 키를 SCAN으로 읽어 `usage_daily`에 upsert
+- [ ] (FR-10) 다음 날 `rate:*:{어제}` 키를 SCAN으로 읽어 `usage_daily`에 upsert → 아래 "FR-10에 넘길 것"
+
+## FR-10에 넘길 것
+
+FR-10(사용량 집계, 선택)은 새 세션·새 handoff 문서(`usage`)에서 시작한다. FR-09가 Redis에 남기는 것:
+
+- 키 `rate:{apiKeyId}:{yyyyMMdd}`, 값은 **그날 허용된 호출 수**(문자열 숫자). 거부(429)·401은 들어 있지 않다
+- 날짜는 **Asia/Seoul** 기준 (`datagate.rate-limit.zone`). 배치도 같은 시간대로 "어제"를 계산해야 한다
+- TTL은 첫 호출 시각부터 **48시간**. 어제 첫 호출이 00:00이었다면 내일 00:00에 사라지므로, 배치는 자정 이후 **24시간 안**에 돌아야 안전하다
+- 호출이 없던 날·키는 Redis 키가 없다 (0행으로 저장할지 FR-10에서 정한다)
+- 키 목록은 `KEYS`가 아니라 `SCAN`으로 읽는다 (`KEYS`는 Redis를 멈춘다). 키 형식을 만드는 곳은 `RedisRateLimitCounter.key(apiKeyId, date)` 하나다
+- Redis 장애로 통과(fail-open)한 호출은 세지 않았으니 그동안의 집계는 실제보다 적다
+- Redis가 재시작되면 메모리 값이 사라질 수 있다 (docker-compose Redis에 영속화 설정을 했는지는 확인하지 않았다)
 
 ## 결정사항
 
