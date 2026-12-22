@@ -1,7 +1,8 @@
-# 사용량 제한 (FR-09 구현 완료, 커밋 전)
+# 사용량 제한 (FR-09 완료)
 
-- 기준일: 2026-12-21 (브랜치 `feat/fr-09-rate-limit`, main `8ad80c3`에서 분기. **아직 커밋·PR 없음**)
-- 이슈: [#9](https://github.com/yuseon7667/dataGate/issues/9) [FR-09] 사용량 제한 — 열림 (PR에서 `Closes #9`). 중복 이슈 #10은 12/21 닫음 ("#9와 중복")
+- 기준일: 2026-12-22 (main `dec2e7e`, PR #43 머지 후)
+- 이슈: [#9](https://github.com/yuseon7667/dataGate/issues/9) [FR-09] 사용량 제한 — 닫힘 (#43). 중복 이슈 #10은 12/21 닫음 ("#9와 중복")
+- 관련 PR: [#43](https://github.com/yuseon7667/dataGate/pull/43) FR-09 Open API 사용량 제한 — 머지됨 (squash, 12/22). CLAUDE.md 기능 목록 추가 커밋도 이 PR에 포함
 - 다음 기능: [#11](https://github.com/yuseon7667/dataGate/issues/11) [FR-10] 사용량 집계 (선택) — 이번 범위 아님
 - 일정 (Notion ①): 12/23 Redis rate limit(INCR + TTL), 429 + X-RateLimit-Remaining (FR-09) / 12/24 rate limit 경계값 테스트, usage_daily 집계 배치 (FR-10). FR-09는 경계값 테스트까지 12/21에 끝냄
 
@@ -22,7 +23,7 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 - [x] 계획 확정 (12/21)
 - [x] 학습 테스트 `RedisRateLimitLearningTest` 9개
 - [x] 구현·테스트·결함 주입 (12/21)
-- [ ] 커밋·PR `FR-09 Open API 사용량 제한` (`Closes #9`) — 사용자 확인 후
+- [x] PR [#43](https://github.com/yuseon7667/dataGate/pull/43) `FR-09 Open API 사용량 제한` 머지 (12/22, `dec2e7e`). 이슈 #9 닫힘
 
 ## 완료된 것
 
@@ -33,7 +34,7 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 - Lettuce 명령 타임아웃 기본값 **60초** → `spring.data.redis.timeout: 200ms` 설정 (적용됐는지도 이 테스트가 확인)
 - Redis에 못 붙으면 `RedisConnectionFailureException`(`DataAccessException` 하위)
 
-### 구현 (커밋 전)
+### 구현 (PR #43, 12/22 머지)
 - `openapi/domain/RateLimitWindow`: 하루 고정 창. `of(now, zone)` → 날짜·다음 자정(resetAt), `secondsUntilReset`(올림)
 - `openapi/domain/RateLimitDecision`: allowed, limit, remaining, resetEpochSeconds, retryAfterSeconds
 - `openapi/application/RateLimitCounter` (인터페이스, `REJECTED = -1`) ← `openapi/infra/RedisRateLimitCounter` (Lua 스크립트, 키 `rate:{apiKeyId}:{yyyyMMdd}`, TTL 48h)
@@ -57,7 +58,7 @@ FR-10 완료 기준 (참고): 키별 일일 호출 수 저장·조회
 
 ## 남은 것
 
-- [ ] 커밋·PR (`FR-09 Open API 사용량 제한`, `Closes #9`), 머지 후 이 문서·`open-api.md` 갱신
+- [x] PR #43 머지 (12/22), 이 문서·`open-api.md` 갱신 (12/22)
 - [ ] 4주차 k6 측정(NFR-03) 때 한도 처리: prod 설정에서 한도를 크게 덮어쓰거나 측정용 PRO 테넌트. VU 50 × 5분은 PRO 100,000도 넘을 수 있다
 - [ ] (FR-10) 다음 날 `rate:*:{어제}` 키를 SCAN으로 읽어 `usage_daily`에 upsert
 
