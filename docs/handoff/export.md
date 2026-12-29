@@ -1,8 +1,8 @@
-# 대용량 비동기 다운로드 (FR-11, 진행 중)
+# 대용량 비동기 다운로드 (FR-11·NFR-04, 완료)
 
-- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `7b4ac8d`에 머지, PR B-2는 `290d07c`에 머지, PR C는 `64ea550`에 머지, PR D는 `feat/fr-11-export-limit`)
-- 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드
-- 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29~31에 한다
+- 기준일: 2026-12-29 (main `e7d6b78`. PR A~D 모두 머지)
+- 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드 (닫힘)
+- 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29에 모두 끝냈다
 - 완료 기준 (Notion ③)
   - FR-11: **202 + jobId, 상태 조회, 같은 요청 중복 실행 없음**
   - NFR-04: 50만 행 생성 중 힙 사용량 기록, 전체 적재 방식과 비교
@@ -23,21 +23,21 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 - `tenant-isolation.md`: export worker는 `TenantContext`를 쓰지 않는 것으로 확정하고 그 문서를 고쳤다 (PR B-2)
 - Notion ERD 3-9 ExportJob
 
-## PR 계획
+## PR
 
 - [x] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지 (#48)
 - [x] PR B-1: worker, CSV/ZIP 생성, 재시도 (#49)
-- [ ] PR B-2: 파일 다운로드, 만료 파일 삭제 (#50)
-- [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치 (#51)
-- [ ] PR D: 키별 작업 수 제한 (구현·테스트 완료, PR 전)
+- [x] PR B-2: 파일 다운로드, 만료 파일 삭제 (#50)
+- [x] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치 (#51)
+- [x] PR D: 키별 작업 수 제한 (#52)
 
 ## 결정사항
 
 | 날짜 | 결정 | 이유 |
 | --- | --- | --- |
-| 12/29 | 1. 같은 `Idempotency-Key`로 다시 요청하면 기존 jobId를 202로 준다. 형식(CSV/ZIP)이 다르면 409 | 동시에 와도 `UNIQUE(api_key_id, idempotency_key)`가 하나만 남긴다 |
+| 12/29 | 1. 같은 `Idempotency-Key`로 다시 요청하면 기존 jobId를 202로 준다. 형식(CSV/ZIP)이 다르면 409 | 동시에 와도 키 행 잠금(결정 19)으로 하나만 만든다. `UNIQUE(api_key_id, idempotency_key)`는 안전장치 |
 | 12/29 | 2. worker의 작업 잡기 / 파일 생성 / 완료 기록은 **트랜잭션을 나눈다** | 파일을 만드는 내내 작업 행을 잠그지 않는다 |
-| 12/29 | 3. PROCESSING이 10분을 넘으면 다시 잡는다. 최대 3회 시도 | 서버가 중간에 죽으면 작업이 영원히 멈춘다. 10분은 PR C 측정 뒤 다시 정한다 |
+| 12/29 | 3. PROCESSING이 10분을 넘으면 다시 잡는다. 최대 3회 시도 | 서버가 중간에 죽으면 작업이 영원히 멈춘다. 10분은 PR C 측정 뒤 유지하기로 했다 (결정 17) |
 | 12/29 | 4. 행은 **읽기 트랜잭션 하나** 안에서 row_no 순으로 5,000행씩 읽는다 | 메모리가 행 수에 비례하지 않고, 도중에 재업로드돼도 버전이 섞이지 않는다 |
 | 12/29 | 5. 파일은 서버 디스크에 두고 24시간 뒤 지운다 | EC2 한 대라 충분하다. 서버가 늘면 공유 저장소(S3 등)가 필요하다 |
 | 12/29 | 6. ERD대로 테넌트 컬럼 없이, 이용자 조회에는 항상 `api_key_id` 조건을 건다 | Open API에는 TenantContext가 없어 필터를 달아도 꺼져 있다 |
@@ -45,7 +45,7 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 | 12/29 | 8. 잡을 때의 `attempt_count`가 그대로일 때만 완료·실패를 기록한다. 파일 이름은 `{jobId}-{시도}.csv` | 제한 시간을 넘겨 다시 잡힌 작업을 늦게 끝난 worker가 덮어쓰지 못한다 |
 | 12/29 | 9. 생성 전에 데이터셋이 폐기되면 재시도 없이 FAILED | 다시 해도 결과가 같다 |
 | 12/29 | 10. CSV 헤더는 `std_name`, UTF-8 BOM 없음 | Open API도 원본 헤더를 공개하지 않는다. BOM은 프로그램에서 첫 컬럼명에 섞일 수 있다 (엑셀에서 바로 열면 한글이 깨질 수 있다) |
-| 12/29 | 11. `=`·`+` 등으로 시작하는 값도 원본 그대로 쓴다 | 값을 바꾸면 데이터가 달라진다. 엑셀 수식 실행 위험은 B-2에서 API 문서에 적는다 |
+| 12/29 | 11. `=`·`+` 등으로 시작하는 값도 원본 그대로 쓴다 | 값을 바꾸면 데이터가 달라진다. 엑셀 수식 실행 위험은 API 문서(`@Operation`)에 적었다 |
 | 12/29 | 12. 작업을 잡는 트랜잭션은 READ COMMITTED | REPEATABLE READ에서는 대기 작업이 없는 조회도 새 요청 INSERT를 막는다 (학습 테스트로 확인) |
 | 12/29 | 13. FAILED 작업의 파일 요청은 409 `EXPORT_FAILED`, 만드는 중이면 409 `EXPORT_NOT_READY` | 이용자 프로그램이 더 기다릴지 멈출지 구분한다 |
 | 12/29 | 14. 보관 기한 전인데 디스크에 파일이 없으면 만료와 같은 410 + 서버 error 로그 | 이용자가 할 일(새 `Idempotency-Key`로 다시 요청)이 같다 |
@@ -66,7 +66,7 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 
 ## 완료된 것
 
-### PR A: 요청·상태 조회 API (구현·테스트 완료 12/29)
+### PR A: 요청·상태 조회 API (#48, 12/29 머지)
 - `V8__create_export_job.sql`: ERD + `dataset_version`. `idempotency_key`만 `utf8mb4_bin` (테이블 기본 `_ci`면 `abc`와 `ABC`가 같은 요청이 된다)
 - `export/domain`: `ExportJob`(`start`·`complete`·`fail`로만 상태 변경), `IdempotencyKey`(1~100자, 공백 없는 ASCII), `ExportFormat`, `ExportJobStatus`
 - `export/application/ExportJobService`
@@ -106,7 +106,7 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 시간: CSV 1.9초(44.7MB), ZIP 2.5초(8.3MB). 자세한 표는 README
 - 운영 코드 변경 없음
 
-### PR D: 키별 작업 수 제한 (구현·테스트 완료 12/29, PR 전)
+### PR D: 키별 작업 수 제한 (#52, 12/29 머지)
 - `ExportJobService.request`: 데이터셋 404 → 멱등키 400 → **키 행 잠금** → 기존 작업(202 또는 409) → 한도 429 → 저장. 짧은 트랜잭션 하나
 - 같은 멱등키 재요청은 한도가 차 있어도 기존 작업을 돌려준다. 다른 키의 요청은 서로 기다리지 않는다
 - 설정: `datagate.export.max-jobs-per-key: 5`
@@ -114,15 +114,15 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 테스트 +7 (`ExportLimitIntegrationTest`). 결함 주입 5건 모두 잡음: 잠금 제거, REPEATABLE READ로 변경, 만료 경계, 한도 확인을 기존 작업 확인보다 먼저, 한도 1개 초과 허용
 - 전체 테스트 635개 통과, JaCoCo 라인 96.8% (1674/1730). 네 묶음으로 나눠 돌리고 합산한 값
 
-## 남은 것
+## 남은 것 (4주차 배포 때)
 
-- [ ] PR D 머지 → FR-11 완료, 이슈 #12 닫기
+- [ ] 운영 환경변수 `EXPORT_DIR` 등록. 재시작해도 비워지지 않는 폴더로 정한다
+- [ ] 서버 전체 디스크 보호 방법 정하기 (위 "아직 안 정한 것")
 - [ ] 4주차 배포 때 EC2에서 시간을 다시 재고 제한 시간 10분 확인
 
 ## 주의사항
 
 - 이용자 요청에서 `ExportJobRepository.findById`를 쓰지 않는다. 테넌트 필터가 없어 다른 키의 작업이 보인다
-- PR D 전에는 배포하지 않는다. 키 하나가 디스크를 채울 수 있다
 - 파일을 만드는 동안 DB 연결 1개를 계속 쓴다
 - 테스트 프로필은 worker를 끄고(`worker-cron: "-"`) 2행씩 읽는다. 테스트가 `ExportWorker.processNext()`를 직접 부른다
 - 같은 멱등키의 작업이 FAILED여도 같은 작업을 돌려준다. 다시 만들려면 새 `Idempotency-Key`가 필요하다
