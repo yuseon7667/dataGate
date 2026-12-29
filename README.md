@@ -20,6 +20,15 @@ docker compose up -d          # 로컬 MySQL·Redis
 ./gradlew bootRun             # .env 값을 환경변수로 자동 주입 (build.gradle)
 ```
 
+앱까지 컨테이너로 띄우기 (배포 전 확인용, JDK 없이 Docker만 있으면 된다):
+
+```bash
+docker compose --profile app up -d --build   # 앱(prod 프로필)·MySQL·Redis
+docker compose --profile app down            # 전부 내리기. 데이터는 볼륨에 남는다
+```
+
+- `bootRun`과 앱 컨테이너는 둘 다 8080을 쓰므로 하나만 띄운다. 로컬 DB는 같이 쓴다.
+
 - IDE에서 메인 클래스를 바로 실행할 때는 `.env`가 자동으로 읽히지 않는다. 실행 설정에 환경변수를 넣거나 Gradle `bootRun`으로 실행한다.
 - Windows에 MySQL을 직접 설치해 두었다면 3306 포트가 겹친다. 그 MySQL 서비스를 중지하거나 compose 포트를 바꾼다.
 

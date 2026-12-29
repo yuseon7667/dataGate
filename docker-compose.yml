@@ -1,5 +1,6 @@
-# 로컬 개발용 MySQL·Redis
-# 사용법: .env.example 을 .env 로 복사해 값을 채운 뒤 docker compose up -d
+# 로컬용. .env.example 을 .env 로 복사해 값을 채운 뒤 사용한다
+#   docker compose up -d                        MySQL·Redis만 (평소 개발, 앱은 bootRun)
+#   docker compose --profile app up -d --build  앱까지 전부 (배포 전 확인)
 services:
   mysql:
     image: mysql:8.4
@@ -26,13 +27,52 @@ services:
   redis:
     image: redis:7-alpine
     container_name: datagate-redis
+    # 쓰기 기록을 파일에 남겨(AOF) 컨테이너를 다시 만들어도 오늘 사용량 카운트가 사라지지 않게 한다
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  app:
+    profiles: ["app"]   # --profile app 을 붙일 때만 뜬다
+    build: .
+    image: datagate-app:local
+    container_name: datagate-app
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # 컨테이너 안의 localhost는 자기 자신이라 서비스 이름으로 접속한다
+      DB_URL: jdbc:mysql://mysql:3306/datagate?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET}
+      EXPORT_DIR: /data/exports
+      TZ: Asia/Seoul   # 키 만료 등이 서버 시간대의 LocalDateTime을 쓴다. 없으면 UTC라 9시간 어긋난다
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    ports:
+      - "8080:8080"
+    volumes:
+      - export-data:/data/exports
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # /actuator/health 는 Redis가 죽으면 503이다. Redis 장애 때도 API는 응답하므로(FR-09 fail-open) readiness로 본다
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
 volumes:
   mysql-data:
+  redis-data:
+  export-data:

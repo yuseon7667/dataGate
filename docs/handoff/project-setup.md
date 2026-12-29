@@ -1,6 +1,6 @@
 # 프로젝트 기반 (패키지·프로필·Flyway·테스트·CI)
 
-- 기준일: 2026-12-17 (main `f852718`, NFR-02 PR #25 머지 반영)
+- 기준일: 2026-12-29 (Docker 작업 반영. 그 외 내용은 12/17 `f852718` 기준)
 - 관련 PR: 초기 세팅 `b1b69ce`, [#13](https://github.com/yuseon7667/dataGate/pull/13) chore: 도메인 패키지 구조와 프로필 분리
 - 일정: 준비 주간(11/30~12/6), 1주차 12/7
 
@@ -49,13 +49,21 @@
 - CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
 - 현재 테스트 (12/17, main `9d56019`): 270개 전부 통과, JaCoCo 라인 커버리지 637/658 (약 96.8%)
 
+- Docker (12/29, NFR-05, 브랜치 `feat/nfr-05-docker`)
+  - `Dockerfile`: 멀티스테이지. `21-jdk`에서 `bootJar` 후 레이어로 나누고, `21-jre-alpine`에서 일반 사용자 `datagate`로 실행. 테스트는 이미지 빌드에서 빼고 CI가 맡는다
+  - `.dockerignore`: `.env`가 이미지에 들어가지 않게 제외
+  - `docker-compose.yml`: `app` 서비스(`--profile app`일 때만), Redis AOF와 볼륨(`redis-data`), 다운로드 파일 볼륨(`export-data`)
+  - 로컬 확인: 가입 → 업로드 → 공개 → 신청·승인 → 키 발급 → 조회 → 다운로드 성공. `down` 뒤 재기동해도 사용량 카운트와 다운로드 파일이 남음. Redis를 멈추면 `/actuator/health` 503, `readiness` 200, rows 조회 200
+  - 전체 테스트 635개 통과, JaCoCo 라인 96.8% (1674/1730)
+
 ## 남은 것
 
 - [ ] 12/16 일정의 "통합 테스트 기본 클래스": Testcontainers 세팅은 이미 끝났다. 테스트마다 반복되는 `@SpringBootTest @ActiveProfiles("test") @Import(...) @Transactional`을 묶을지 그때 정한다
 - [ ] 12/13 README 갱신 (구성도, 실행법)
 - [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
-- [ ] 4주차: Dockerfile(멀티스테이지), CD(GHCR → EC2), 헬스체크
+- [x] 4주차: Dockerfile(멀티스테이지), 전체 compose, 컨테이너 헬스체크 (12/29)
+- [ ] 4주차: EC2 수동 배포(12/30, 운영용 compose는 별도 파일), CD(GHCR → EC2, 1/2)
   - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
 - [x] 머지된 원격 브랜치 정리 (12/17): 11개 삭제. 머지된 PR의 head와 브랜치 끝이 같은지 확인한 뒤 지웠다. `feat/fr-04-csv-upload`의 머지 후 커밋(handoff 메모)은 ai-log로 옮기고 지움
 
@@ -75,6 +83,10 @@
 | 12/17 | multipart 한도 50MB, 초과 413 | 기본 1MB로는 10만 행 CSV를 못 받는다 |
 | 12/17 | 성능 테스트는 `@Tag("perf")` + `perfTest` 태스크로 분리 | 약 5분 걸려서 `./gradlew test`·CI에 넣지 않는다 |
 | 12/17 | 트랜잭션 매니저를 `TenantFilterJpaTransactionManager`로 교체 (FR-03) | OSIV가 꺼져 있어 세션이 트랜잭션 시작 때 생긴다. 테넌트 필터를 켜는 지점을 한 곳으로 |
+| 12/29 | compose 파일 하나에 `app` 프로필 | 평소 `docker compose up -d`는 그대로 MySQL·Redis만 띄운다 |
+| 12/29 | 컨테이너 헬스체크는 `/actuator/health/readiness` (Boot 4.2에서 기본으로 켜져 있음) | `/actuator/health`는 Redis가 죽으면 503이라 FR-09 fail-open과 어긋난다. 대가: 실행 중 MySQL 장애는 못 잡는다 |
+| 12/29 | 앱 컨테이너에 `TZ=Asia/Seoul` | `LocalDateTime.now(clock)`이 서버 시간대를 쓴다. EC2 운영 compose에도 꼭 넣는다 |
+| 12/29 | 힙 `-Xmx512m`으로 시작 | EC2 t3.small(2GB)에 MySQL·Redis와 같이 뜬다. 배포 뒤 조정 |
 
 ## 관련 파일 / 테이블
 
