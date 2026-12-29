@@ -35,6 +35,10 @@ docker compose --profile app down            # 전부 내리기. 데이터는 �
 - Health: http://localhost:8080/actuator/health
 - Swagger UI: http://localhost:8080/swagger-ui.html
 
+## 배포
+
+EC2(t3.small, 서울) 한 대에 `docker-compose.prod.yml`로 앱·MySQL·Redis를 띄운다. 외부에는 앱(80)만 연다. 서버 만들기부터 확인까지의 순서는 [docs/deploy-ec2.md](docs/deploy-ec2.md)에 있다.
+
 ## 테스트
 
 ```bash

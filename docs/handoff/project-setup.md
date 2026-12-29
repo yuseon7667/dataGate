@@ -49,12 +49,17 @@
 - CI: `.github/workflows/ci.yml`. PR과 main push마다 `./gradlew build`, JaCoCo HTML 리포트를 artifact로 올림
 - 현재 테스트 (12/17, main `9d56019`): 270개 전부 통과, JaCoCo 라인 커버리지 637/658 (약 96.8%)
 
-- Docker (12/29, NFR-05, 브랜치 `feat/nfr-05-docker`)
+- Docker (12/29, NFR-05, [#54](https://github.com/yuseon7667/dataGate/pull/54) 머지)
   - `Dockerfile`: 멀티스테이지. `21-jdk`에서 `bootJar` 후 레이어로 나누고, `21-jre-alpine`에서 일반 사용자 `datagate`로 실행. 테스트는 이미지 빌드에서 빼고 CI가 맡는다
   - `.dockerignore`: `.env`가 이미지에 들어가지 않게 제외
   - `docker-compose.yml`: `app` 서비스(`--profile app`일 때만), Redis AOF와 볼륨(`redis-data`), 다운로드 파일 볼륨(`export-data`)
   - 로컬 확인: 가입 → 업로드 → 공개 → 신청·승인 → 키 발급 → 조회 → 다운로드 성공. `down` 뒤 재기동해도 사용량 카운트와 다운로드 파일이 남음. Redis를 멈추면 `/actuator/health` 503, `readiness` 200, rows 조회 200
   - 전체 테스트 635개 통과, JaCoCo 라인 96.8% (1674/1730)
+
+- EC2 수동 배포 준비 (12/29, NFR-09, 브랜치 `feat/nfr-09-ec2-deploy`)
+  - `docker-compose.prod.yml`: 앱만 `80:8080`으로 공개, MySQL·Redis는 포트 없음, `restart: unless-stopped`, 로그 컨테이너당 최대 30MB. 이미지는 `APP_IMAGE`(기본 `datagate-app:local`)
+  - `docs/deploy-ec2.md`: 서버 생성부터 확인, 문제 해결, 비용까지의 안내
+  - 로컬 확인(별도 볼륨): 빈 DB에 V1~V8 적용, 80 포트로만 접속, 앱이 죽으면 자동 재시작, 메모리 합계 약 1GB. **실제 EC2에서는 아직 확인하지 않음**
 
 ## 남은 것
 
@@ -63,7 +68,9 @@
 - [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [x] 4주차: Dockerfile(멀티스테이지), 전체 compose, 컨테이너 헬스체크 (12/29)
-- [ ] 4주차: EC2 수동 배포(12/30, 운영용 compose는 별도 파일), CD(GHCR → EC2, 1/2)
+- [ ] 12/30 EC2 수동 배포: `docs/deploy-ec2.md`대로 사용자가 진행. 끝나면 외부에서 API 흐름 확인
+- [ ] 1/2 CD(GHCR → EC2). SSH(22)를 내 IP로만 열어 GitHub Actions가 SSH로 못 들어온다. AWS SSM을 검토
+- [ ] HTTPS (도메인을 정한 뒤). 그전에는 가짜 데이터만 쓴다
   - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
 - [x] 머지된 원격 브랜치 정리 (12/17): 11개 삭제. 머지된 PR의 head와 브랜치 끝이 같은지 확인한 뒤 지웠다. `feat/fr-04-csv-upload`의 머지 후 커밋(handoff 메모)은 ai-log로 옮기고 지움
 
@@ -87,6 +94,9 @@
 | 12/29 | 컨테이너 헬스체크는 `/actuator/health/readiness` (Boot 4.2에서 기본으로 켜져 있음) | `/actuator/health`는 Redis가 죽으면 503이라 FR-09 fail-open과 어긋난다. 대가: 실행 중 MySQL 장애는 못 잡는다 |
 | 12/29 | 앱 컨테이너에 `TZ=Asia/Seoul` | `LocalDateTime.now(clock)`이 서버 시간대를 쓴다. EC2 운영 compose에도 꼭 넣는다 |
 | 12/29 | 힙 `-Xmx512m`으로 시작 | EC2 t3.small(2GB)에 MySQL·Redis와 같이 뜬다. 배포 뒤 조정 |
+| 12/29 | EC2는 디스크 30GB, 앱 포트(80)만 공개, SSH는 내 IP만, Swagger 공개 | 사용자 결정. 포트폴리오를 보는 사람이 API를 바로 확인할 수 있게 |
+| 12/29 | 서버에서 빌드하지 않는다. 12/30은 이미지를 파일로 전송, 1/2부터 GHCR | 메모리 2GB에서 Gradle 빌드는 빠듯하다 |
+| 12/29 | 운영 MySQL 헬스체크는 `127.0.0.1`(TCP) | `localhost`(소켓)는 첫 기동 때 초기화용 임시 서버에도 성공해 앱이 너무 일찍 뜰 수 있다 |
 
 ## 관련 파일 / 테이블
 
