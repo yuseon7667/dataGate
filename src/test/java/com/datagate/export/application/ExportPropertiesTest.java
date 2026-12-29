@@ -17,12 +17,13 @@ class ExportPropertiesTest {
     @Test
     @DisplayName("빠지거나 0 이하인 설정이면 앱이 뜨지 않는다")
     void rejectsInvalid() {
-        assertThatCode(() -> new ExportProperties(DIR, 1, OK, OK)).doesNotThrowAnyException();
+        assertThatCode(() -> new ExportProperties(DIR, 1, OK, OK, 5)).doesNotThrowAnyException();
 
-        assertThatThrownBy(() -> new ExportProperties(null, 1, OK, OK)).hasMessageContaining("dir");
-        assertThatThrownBy(() -> new ExportProperties(Path.of(""), 1, OK, OK)).hasMessageContaining("dir");
-        assertThatThrownBy(() -> new ExportProperties(DIR, 0, OK, OK)).hasMessageContaining("batch-size");
-        assertThatThrownBy(() -> new ExportProperties(DIR, 1, Duration.ZERO, OK)).hasMessageContaining("retention");
-        assertThatThrownBy(() -> new ExportProperties(DIR, 1, OK, null)).hasMessageContaining("processing-timeout");
+        assertThatThrownBy(() -> new ExportProperties(null, 1, OK, OK, 5)).hasMessageContaining("dir");
+        assertThatThrownBy(() -> new ExportProperties(Path.of(""), 1, OK, OK, 5)).hasMessageContaining("dir");
+        assertThatThrownBy(() -> new ExportProperties(DIR, 0, OK, OK, 5)).hasMessageContaining("batch-size");
+        assertThatThrownBy(() -> new ExportProperties(DIR, 1, Duration.ZERO, OK, 5)).hasMessageContaining("retention");
+        assertThatThrownBy(() -> new ExportProperties(DIR, 1, OK, null, 5)).hasMessageContaining("processing-timeout");
+        assertThatThrownBy(() -> new ExportProperties(DIR, 1, OK, OK, 0)).hasMessageContaining("max-jobs-per-key");
     }
 }

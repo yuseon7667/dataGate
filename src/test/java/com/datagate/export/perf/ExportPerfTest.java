@@ -173,7 +173,7 @@ class ExportPerfTest {
     /** 운영과 같은 경로. 서비스를 직접 만들어 프록시가 없으므로 같은 조건의 트랜잭션을 여기서 연다. */
     private Result export(long datasetId, DataRowQuery query, int batchSize, ExportFormat format) {
         ExportFileWriter writer = new ExportFileWriter(datasetQuery, query, jsonMapper,
-                new ExportProperties(tempDir, batchSize, Duration.ofHours(1), Duration.ofHours(1)));
+                new ExportProperties(tempDir, batchSize, Duration.ofHours(1), Duration.ofHours(1), 5));
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setReadOnly(true);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);

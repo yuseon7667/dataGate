@@ -9,10 +9,9 @@ import com.datagate.openapi.application.OpenApiDatasetService;
 import com.datagate.openapi.domain.OpenApiPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.file.Files;
@@ -46,29 +45,32 @@ public class ExportJobService {
 
     /**
      * 작업을 등록한다. 같은 API 키가 같은 멱등키로 다시 요청하면 새로 만들지 않고 기존 작업을 돌려준다.
-     * 확인 순서: 데이터셋 접근(404) → 멱등키 형식(400) → 같은 멱등키의 다른 형식(409).
+     * 확인 순서: 데이터셋 접근(404) → 멱등키 형식(400) → 같은 멱등키의 다른 형식(409) → 키별 작업 수(429).
      *
-     * <p><b>전체를 한 트랜잭션으로 묶지 않는다</b> (NOT_SUPPORTED). 동시 요청에서 진 쪽은 INSERT가 UNIQUE에 걸리는데, 한 트랜잭션이면
-     * 그 순간 롤백 대상이 되고 REPEATABLE READ 스냅샷 때문에 이긴 쪽이 커밋한 행도 보이지 않는다.
-     * 저장과 재조회가 각자 짧은 트랜잭션이라 이긴 쪽의 작업을 읽어 돌려줄 수 있다.
+     * <p><b>같은 키의 요청은 api_key 행을 잠가 한 줄로 세운다.</b> 잠그지 않으면 "개수 세기 → 저장" 사이에 다른 요청이 끼어들어 한도를 넘는다.
+     * 새 행을 추가하는 경쟁이라 비교할 기존 행이 없어 @Version으로는 막을 수 없다. 다른 키의 요청은 서로 기다리지 않는다.
+     *
+     * <p>READ COMMITTED인 이유: 잠금을 기다리는 동안 앞 요청이 커밋한 작업이 보여야 한다. REPEATABLE READ면 잠그기 전
+     * 데이터셋 조회에서 스냅샷이 정해져, 잠금을 얻은 뒤에도 앞 요청의 작업이 보이지 않는다.
      *
      * @param rawIdempotencyKey 헤더 값 그대로. 없으면 null
      */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ExportJob request(OpenApiPrincipal principal, long datasetId, ExportFormat format, String rawIdempotencyKey) {
         datasetService.get(principal, datasetId); // 키의 데이터셋이 아니거나 PUBLISHED가 아니면 404
         IdempotencyKey key = new IdempotencyKey(rawIdempotencyKey);
 
-        Optional<ExportJob> existing = findExisting(principal, key);
+        exportJobRepository.lockApiKey(principal.apiKeyId());
+        Optional<ExportJob> existing = exportJobRepository.findByApiKeyIdAndIdempotencyKey(principal.apiKeyId(), key.value());
         if (existing.isPresent()) {
             return requireSameRequest(existing.get(), format);
         }
-        try {
-            return exportJobRepository.save(new ExportJob(principal.datasetId(), principal.apiKeyId(), format, key));
-        } catch (DataIntegrityViolationException e) {
-            ExportJob winner = findExisting(principal, key).orElseThrow(() -> e);
-            return requireSameRequest(winner, format);
+        if (exportJobRepository.countActive(principal.apiKeyId(), LocalDateTime.now(clock)) >= properties.maxJobsPerKey()) {
+            throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "EXPORT_LIMIT_EXCEEDED",
+                    "API 키 하나가 동시에 가질 수 있는 다운로드 작업은 " + properties.maxJobsPerKey()
+                            + "개입니다. 기존 파일의 보관 기간이 지난 뒤 다시 요청하세요.");
         }
+        return exportJobRepository.save(new ExportJob(principal.datasetId(), principal.apiKeyId(), format, key));
     }
 
     /** 다른 API 키의 작업은 없는 작업과 같은 404. */
@@ -115,10 +117,6 @@ public class ExportJobService {
 
     /** @param downloadName 이용자에게 보일 파일 이름. 서버 안의 이름과 다르다 */
     public record ExportFile(Path path, String downloadName, ExportFormat format) {
-    }
-
-    private Optional<ExportJob> findExisting(OpenApiPrincipal principal, IdempotencyKey key) {
-        return exportJobRepository.findByApiKeyIdAndIdempotencyKey(principal.apiKeyId(), key.value());
     }
 
     /** 키 하나는 데이터셋 하나에 묶여 있어 데이터셋은 항상 같다. 형식만 비교한다. */

@@ -1,6 +1,6 @@
 # 대용량 비동기 다운로드 (FR-11, 진행 중)
 
-- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `7b4ac8d`에 머지, PR B-2는 `290d07c`에 머지, PR C는 `feat/nfr-04-export-measure`)
+- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `7b4ac8d`에 머지, PR B-2는 `290d07c`에 머지, PR C는 `64ea550`에 머지, PR D는 `feat/fr-11-export-limit`)
 - 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드
 - 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29~31에 한다
 - 완료 기준 (Notion ③)
@@ -28,8 +28,8 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 - [x] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지 (#48)
 - [x] PR B-1: worker, CSV/ZIP 생성, 재시도 (#49)
 - [ ] PR B-2: 파일 다운로드, 만료 파일 삭제 (#50)
-- [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치 (측정 완료, PR 전)
-- [ ] PR D: 키별 작업 수 제한 (배포 전 필수)
+- [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치 (#51)
+- [ ] PR D: 키별 작업 수 제한 (구현·테스트 완료, PR 전)
 
 ## 결정사항
 
@@ -52,11 +52,14 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 | 12/29 | 15. 만료 파일은 디스크에서 먼저 지우고 `file_path`를 비운다. 작업 행과 COMPLETED 상태는 남긴다 | 반대 순서면 중간에 실패했을 때 어느 작업의 것인지 모르는 파일이 남는다 |
 | 12/29 | 16. `batch-size` 5,000 유지 | 20,000이 0.3초쯤 빠르지만 한 번에 들고 있는 행이 4배다 |
 | 12/29 | 17. 제한 시간 10분 유지 | 로컬에서 50만 행이 2~3초라 여유가 크다. EC2에서 다시 확인한다 |
+| 12/29 | 18. 키 하나가 동시에 가질 수 있는 작업은 요금제와 상관없이 5개. 넘으면 429 `EXPORT_LIMIT_EXCEEDED` | 디스크 보호가 목적이다. 50만 행 CSV 기준 키당 약 224MB. 요청 횟수가 아니라 대기·처리 중 + 보관 기간이 남은 완료 작업을 센다 |
+| 12/29 | 19. 요청할 때 `api_key` 행을 `FOR UPDATE`로 잠그고 READ COMMITTED로 센다 | 새 행을 추가하는 경쟁이라 `@Version`으로 막을 수 없다. REPEATABLE READ면 잠금을 얻은 뒤에도 앞 요청의 작업이 안 보인다 |
 
 ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 시점의 데이터셋 버전. 요청 뒤 재업로드될 수 있다)
 
 ### 아직 안 정한 것
-- 키별 작업 수 제한의 한도 (PR D, **배포 전 필수**). 50만 행 CSV가 44.7MB라, FREE 키 하나가 하루 1,000건을 요청하면 약 44GB다. 파일은 24시간 남는다
+- 서버 전체 디스크 보호: 키별 제한만으로는 키 100개면 최대 약 22GB까지 쌓일 수 있다. 4주차에 EC2 디스크 크기와 함께 정한다
+- 이용자가 파일을 직접 지우는 API: 없으면 5개를 다 쓴 뒤 길게는 24시간을 기다려야 한다
 
 ### 범위 밖
 - 작업 취소, 진행률, 필터를 적용한 다운로드
@@ -68,7 +71,7 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - `export/domain`: `ExportJob`(`start`·`complete`·`fail`로만 상태 변경), `IdempotencyKey`(1~100자, 공백 없는 ASCII), `ExportFormat`, `ExportJobStatus`
 - `export/application/ExportJobService`
   - `request`: 데이터셋 접근 404(`OpenApiDatasetService.get` 재사용) → 멱등키 400 → 형식 다름 409 `IDEMPOTENCY_KEY_REUSED`
-  - **트랜잭션으로 묶지 않는다**(`NOT_SUPPORTED`). 동시 요청에서 진 쪽이 UNIQUE에 걸린 뒤 이긴 쪽 작업을 새 트랜잭션에서 읽어 돌려준다
+  - 동시 요청 처리는 PR D에서 `api_key` 행 잠금 방식으로 바꿨다 (결정 19). UNIQUE 제약은 마지막 안전장치로 남는다
   - `get`: `id + api_key_id`로 조회. 다른 키의 작업은 없는 작업과 같은 404
 - `export/api/ExportController`: 202 + `Location`. 응답에 `file_path`·`error_message`를 넣지 않는다
 - 다른 기능 코드 수정 없음 (`openapi`의 `OpenApiPrincipal`·`OpenApiDatasetService`를 읽기만)
@@ -97,22 +100,29 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 테스트 +15. 결함 주입 7건 모두 잡음: JSON 오류 처리기 제거, PUBLISHED 확인 제거, 만료 경계, `api_key_id` 조건 제거, 파일 이름 검사 완화, 사용 중 확인 제거, 파일 존재 확인 제거
 - 전체 테스트 628개 통과, JaCoCo 라인 96.8% (1672/1728). 네 묶음으로 나눠 돌리고 합산한 값
 
-### PR C: 50만 행 측정 (측정 완료 12/29, PR 전)
+### PR C: 50만 행 측정 (#51, 12/29 머지)
 - `ExportPerfTest`(`@Tag("perf")`): `memory`, `time`, `smallHeap`. 최대 힙은 `-PperfHeap`으로 정한다 (`build.gradle`에 추가)
 - 늘어난 힙: 5,000행씩 2.1MB, 전체 적재 210.2MB. 최대 힙 256MB에서 5,000행씩은 완료, 전체 적재는 `OutOfMemoryError`
 - 시간: CSV 1.9초(44.7MB), ZIP 2.5초(8.3MB). 자세한 표는 README
 - 운영 코드 변경 없음
 
+### PR D: 키별 작업 수 제한 (구현·테스트 완료 12/29, PR 전)
+- `ExportJobService.request`: 데이터셋 404 → 멱등키 400 → **키 행 잠금** → 기존 작업(202 또는 409) → 한도 429 → 저장. 짧은 트랜잭션 하나
+- 같은 멱등키 재요청은 한도가 차 있어도 기존 작업을 돌려준다. 다른 키의 요청은 서로 기다리지 않는다
+- 설정: `datagate.export.max-jobs-per-key: 5`
+- `apikey` 코드는 고치지 않고 행만 잠근다 (네이티브 쿼리, 인증된 자기 키의 id만)
+- 테스트 +7 (`ExportLimitIntegrationTest`). 결함 주입 5건 모두 잡음: 잠금 제거, REPEATABLE READ로 변경, 만료 경계, 한도 확인을 기존 작업 확인보다 먼저, 한도 1개 초과 허용
+- 전체 테스트 635개 통과, JaCoCo 라인 96.8% (1674/1730). 네 묶음으로 나눠 돌리고 합산한 값
+
 ## 남은 것
 
-- [ ] PR C 머지
-- [ ] PR D: 키별 작업 수 제한 (배포 전 필수)
+- [ ] PR D 머지 → FR-11 완료, 이슈 #12 닫기
 - [ ] 4주차 배포 때 EC2에서 시간을 다시 재고 제한 시간 10분 확인
 
 ## 주의사항
 
 - 이용자 요청에서 `ExportJobRepository.findById`를 쓰지 않는다. 테넌트 필터가 없어 다른 키의 작업이 보인다
-- 키별 작업 수 제한 전에는 배포하지 않는다. 키 하나가 디스크를 채울 수 있다
+- PR D 전에는 배포하지 않는다. 키 하나가 디스크를 채울 수 있다
 - 파일을 만드는 동안 DB 연결 1개를 계속 쓴다
 - 테스트 프로필은 worker를 끄고(`worker-cron: "-"`) 2행씩 읽는다. 테스트가 `ExportWorker.processNext()`를 직접 부른다
 - 같은 멱등키의 작업이 FAILED여도 같은 작업을 돌려준다. 다시 만들려면 새 `Idempotency-Key`가 필요하다

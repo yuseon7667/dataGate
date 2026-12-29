@@ -49,7 +49,8 @@ public class ExportController {
     /**
      * 데이터셋 전체 다운로드를 요청한다. 파일을 기다리지 않고 202와 jobId를 바로 준다. 상태 조회 주소는 Location 헤더에 있다.
      * 같은 Idempotency-Key로 다시 요청하면 같은 jobId.
-     * 400 형식·Idempotency-Key 오류, 404 키의 데이터셋이 아니거나 PUBLISHED가 아님, 409 같은 Idempotency-Key로 다른 형식.
+     * 400 형식·Idempotency-Key 오류, 404 키의 데이터셋이 아니거나 PUBLISHED가 아님, 409 같은 Idempotency-Key로 다른 형식,
+     * 429 키가 가진 작업이 한도에 참 (EXPORT_LIMIT_EXCEEDED. 하루 호출 한도의 429와 코드로 구분한다).
      */
     @PostMapping("/datasets/{datasetId}/exports")
     public ResponseEntity<ExportJobResponse> request(
