@@ -16,6 +16,7 @@ import java.util.Objects;
 
 /**
  * 비동기 다운로드 작업 (FR-11). 상태는 도메인 메서드로만 바뀐다: PENDING → PROCESSING → COMPLETED / FAILED.
+ * 실패하거나 멈춘 시도는 {@link #MAX_ATTEMPTS}번까지 PENDING으로 돌아가 다시 실행된다.
  *
  * <p><b>테넌트 필터를 달지 않는다</b> (docs/handoff/export.md 결정 6). 이 작업은 API 키 이용자만 다루고, Open API 요청에는
  * TenantContext가 없어 필터를 달아도 꺼져 있다. 대신 이용자 조회는 반드시 {@code api_key_id}를 조건에 넣는다.
@@ -25,6 +26,10 @@ import java.util.Objects;
 @Entity
 @Table(name = "export_job")
 public class ExportJob extends BaseTimeEntity {
+
+    /** 최대 시도 횟수 (결정 3) */
+    public static final int MAX_ATTEMPTS = 3;
+    static final int ERROR_MESSAGE_MAX_LENGTH = 1000;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -48,7 +53,7 @@ public class ExportJob extends BaseTimeEntity {
     @Column(name = "dataset_version")
     private Integer datasetVersion;
 
-    /** 서버 안의 파일 위치. 응답에 내보내지 않는다 */
+    /** 저장 폴더({@code datagate.export.dir}) 안의 파일 이름. 응답에 내보내지 않는다 */
     @Column(name = "file_path", length = 500)
     private String filePath;
 
@@ -99,14 +104,37 @@ public class ExportJob extends BaseTimeEntity {
         this.completedAt = Objects.requireNonNull(now, "now");
         this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
         this.datasetVersion = datasetVersion;
+        this.errorMessage = null; // 앞선 시도의 실패 원인
         this.status = ExportJobStatus.COMPLETED;
     }
 
-    /** PROCESSING → FAILED. */
+    /** PROCESSING → FAILED. 다시 해도 결과가 같은 실패(데이터셋 폐기 등)에 쓴다. */
     public void fail(String errorMessage) {
         requireStatus(ExportJobStatus.PROCESSING, "실패 처리");
-        this.errorMessage = errorMessage;
+        this.errorMessage = truncate(errorMessage);
         this.status = ExportJobStatus.FAILED;
+    }
+
+    /** 이번 시도만 실패. 시도가 남았으면 PROCESSING → PENDING, 다 썼으면 FAILED. */
+    public void failAttempt(String errorMessage) {
+        if (attemptCount >= MAX_ATTEMPTS) {
+            fail(errorMessage);
+            return;
+        }
+        requireStatus(ExportJobStatus.PROCESSING, "재시도");
+        this.errorMessage = truncate(errorMessage);
+        this.startedAt = null;
+        this.status = ExportJobStatus.PENDING;
+    }
+
+    /** 이 시도가 아직 유효한가. 오래 걸려 다른 worker가 다시 잡았으면 시도 번호가 달라져 false다. */
+    public boolean isProcessingAttempt(int attempt) {
+        return status == ExportJobStatus.PROCESSING && attemptCount == attempt;
+    }
+
+    private static String truncate(String message) {
+        return message == null || message.length() <= ERROR_MESSAGE_MAX_LENGTH
+                ? message : message.substring(0, ERROR_MESSAGE_MAX_LENGTH);
     }
 
     private void requireStatus(ExportJobStatus required, String action) {

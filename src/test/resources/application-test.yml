@@ -15,3 +15,8 @@ datagate:
   # 사용량 집계도 끈다. 테스트가 UsageAggregationService.aggregate(date)를 직접 부른다
   usage:
     aggregate-cron: "-"
+  # 다운로드 worker도 끈다. 테스트가 ExportWorker.processNext()를 직접 부른다. 묶음 경계를 적은 행으로 확인하려고 2행씩 읽는다
+  export:
+    worker-cron: "-"
+    dir: build/test-exports
+    batch-size: 2

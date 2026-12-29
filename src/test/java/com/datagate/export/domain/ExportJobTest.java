@@ -72,8 +72,62 @@ class ExportJobTest {
             ExportJobStatus before = job.getStatus();
             assertThatThrownBy(() -> job.complete(9, "x", NOW, NOW)).isInstanceOf(InvalidStateException.class);
             assertThatThrownBy(() -> job.fail("x")).isInstanceOf(InvalidStateException.class);
+            assertThatThrownBy(() -> job.failAttempt("x")).isInstanceOf(InvalidStateException.class);
             assertThat(job.getStatus()).isEqualTo(before);
         }
+    }
+
+    @Test
+    @DisplayName("시도 실패: 2번째까지는 PENDING으로 돌아가고 3번째는 FAILED")
+    void failAttempt() {
+        ExportJob job = pending();
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            job.start(NOW);
+            job.failAttempt("e" + attempt);
+            assertThat(job.getStatus()).isEqualTo(ExportJobStatus.PENDING);
+            assertThat(job.getAttemptCount()).isEqualTo(attempt);
+            assertThat(job.getStartedAt()).isNull();
+        }
+        job.start(NOW);
+        job.failAttempt("e3");
+
+        assertThat(job.getStatus()).isEqualTo(ExportJobStatus.FAILED);
+        assertThat(job.getAttemptCount()).isEqualTo(3);
+        assertThat(job.getErrorMessage()).isEqualTo("e3");
+    }
+
+    @Test
+    @DisplayName("재시도로 완료하면 앞선 실패 원인을 지운다")
+    void completeClearsError() {
+        ExportJob job = processing();
+        job.failAttempt("disk full");
+        job.start(NOW);
+        job.complete(1, "1-2.csv", NOW, NOW.plusHours(24));
+
+        assertThat(job.getErrorMessage()).isNull();
+    }
+
+    @Test
+    @DisplayName("시도 번호가 같고 PROCESSING일 때만 유효한 시도다")
+    void isProcessingAttempt() {
+        ExportJob job = processing();
+        assertThat(job.isProcessingAttempt(1)).isTrue();
+
+        job.failAttempt("timeout");
+        assertThat(job.isProcessingAttempt(1)).isFalse();
+
+        job.start(NOW);
+        assertThat(job.isProcessingAttempt(1)).isFalse();
+        assertThat(job.isProcessingAttempt(2)).isTrue();
+    }
+
+    @Test
+    @DisplayName("실패 원인은 1000자까지만 남긴다")
+    void errorMessageIsTruncated() {
+        ExportJob job = processing();
+        job.fail("x".repeat(1001));
+
+        assertThat(job.getErrorMessage()).hasSize(1000);
     }
 
     private static ExportJob pending() {

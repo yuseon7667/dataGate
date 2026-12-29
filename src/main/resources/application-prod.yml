@@ -11,3 +11,7 @@ spring:
 
 jwt:
   secret: ${JWT_SECRET}
+
+datagate:
+  export:
+    dir: ${EXPORT_DIR}   # 임시 폴더는 재시작 때 비워질 수 있어 운영에서는 직접 정한다
