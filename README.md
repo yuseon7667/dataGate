@@ -73,6 +73,35 @@ docker compose up -d          # 로컬 MySQL·Redis
 - 첫 페이지 결과가 size보다 적으면 Spring Data가 count를 생략해 2, 빈 목록이면 1
 - 컬렉션 fetch join + 페이징: Hibernate 7.4 + MySQL에서는 메모리 페이징이 아니라 LIMIT을 서브쿼리(derived table)로 내려 쿼리 1개로 DB 페이징이 됐다 (`DatasetListFetchStrategyTest`에서 SQL 확인). 그래도 inner join이라 컬럼 없는 데이터셋이 빠지고, 컬렉션 필드로 먼저 정렬하면 메모리 페이징으로 바뀌어서 배치 로딩을 택했다. 메모리 페이징은 `fail_on_pagination_over_collection_fetch: true`로 예외가 나게 했다
 
+### 50만 행 다운로드 파일 생성 (NFR-04)
+
+- 조건: 8컬럼 50만 행. 운영 코드(`ExportFileWriter`)에서 한 번에 읽는 행 수만 바꿔 비교했다. "전체 적재"는 모든 행을 한 번에 읽는다
+- 환경: 로컬 Windows 11 + Docker Desktop, Testcontainers MySQL 8.4, G1 GC. 측정일 2026-12-29
+- 방법: `./gradlew perfTest --tests '*ExportPerfTest.memory' -PperfHeap=2g` (`time`은 512m, `smallHeap`은 256m)
+
+**메모리**: 생성 중 늘어난 힙 (시작 전 약 70MB)
+
+| 행 수 | 5,000행씩 (현재) | 전체 적재 |
+| --- | --- | --- |
+| 10만 | 2.3MB | 41.5MB |
+| 30만 | 2.1MB | 126.2MB |
+| 50만 | **2.1MB** | **210.2MB** |
+| 50만, 최대 힙 256MB | 완료 (2.6초) | `OutOfMemoryError` |
+
+- 전체 적재는 행 수에 비례해 늘고, 나눠 읽으면 행 수와 상관없이 일정하다
+- 읽는 도중 GC를 실행하고 살아남은 양을 쟀다. 그냥 사용량을 재면 치우지 않은 쓰레기가 섞인다. 쿼리가 끝난 뒤에 재서 JDBC 드라이버가 결과를 받는 순간의 사용량은 빠져 있다 (전체 적재의 실제 최댓값은 더 크다)
+
+**시간과 파일 크기**: 50만 행. 예열한 뒤 순방향·역방향으로 한 번씩 잰 평균
+
+| 한 번에 읽는 행 | CSV (44.7MB) | ZIP (8.3MB) |
+| --- | --- | --- |
+| 1,000 | 2.3s | 2.8s |
+| **5,000 (현재 기본값)** | 1.9s | 2.5s |
+| 20,000 | 1.6s | 2.2s |
+
+- 20,000행이 0.3초쯤 빠르지만 한 번에 들고 있는 행이 4배라 5,000행을 유지한다
+- 로컬 결과라 EC2(t3.small)에서 다시 잰다
+
 ## 비용
 
 (작성 예정)

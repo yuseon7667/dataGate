@@ -83,6 +83,10 @@ tasks.register('perfTest', Test) {
     useJUnitPlatform {
         includeTags 'perf'
     }
+    // 최대 힙을 정해 재려면 -PperfHeap=256m. 없으면 Gradle 기본값(512MB)
+    if (project.hasProperty('perfHeap')) {
+        maxHeapSize = project.property('perfHeap')
+    }
     testLogging {
         showStandardStreams = true
     }
