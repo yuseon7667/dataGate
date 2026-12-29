@@ -1,6 +1,6 @@
 # 대용량 비동기 다운로드 (FR-11, 진행 중)
 
-- 기준일: 2026-12-29 (main `ec2439e`에서 시작)
+- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `feat/fr-11-export-worker`)
 - 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드
 - 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29~31에 한다
 - 완료 기준 (Notion ③)
@@ -15,7 +15,7 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 | --- | --- | --- |
 | `POST /open-api/v1/datasets/{datasetId}/exports` (`Idempotency-Key` 헤더, 본문 `{"format":"CSV"}`) | 202 + jobId | A |
 | `GET /open-api/v1/exports/{jobId}` | 상태 | A |
-| `GET /open-api/v1/exports/{jobId}/file` | 파일. 미완료 409, 보관 기간 지남 410 | B |
+| `GET /open-api/v1/exports/{jobId}/file` | 파일. 미완료 409, 보관 기간 지남 410 | B-2 |
 
 ### 다른 기능에서 넘겨받은 조건
 - `dataset.md`: 여러 트랜잭션으로 나눠 읽으면 재업로드 때 두 버전이 섞인다 → 결정 4
@@ -25,8 +25,9 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 
 ## PR 계획
 
-- [ ] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지
-- [ ] PR B: worker, CSV/ZIP 생성, 파일 다운로드, 만료 파일 삭제
+- [x] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지 (#48)
+- [ ] PR B-1: worker, CSV/ZIP 생성, 재시도 (구현·테스트 완료, PR 전)
+- [ ] PR B-2: 파일 다운로드, 만료 파일 삭제
 - [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치
 
 ## 결정사항
@@ -40,6 +41,11 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 | 12/29 | 5. 파일은 서버 디스크에 두고 24시간 뒤 지운다 | EC2 한 대라 충분하다. 서버가 늘면 공유 저장소(S3 등)가 필요하다 |
 | 12/29 | 6. ERD대로 테넌트 컬럼 없이, 이용자 조회에는 항상 `api_key_id` 조건을 건다 | Open API에는 TenantContext가 없어 필터를 달아도 꺼져 있다 |
 | 12/29 | 7. 스케줄러 스레드를 1개에서 4개로 늘린다 (PR B, `application.yml`) | 1개면 긴 다운로드가 키 만료·사용량 집계를 막는다 |
+| 12/29 | 8. 잡을 때의 `attempt_count`가 그대로일 때만 완료·실패를 기록한다. 파일 이름은 `{jobId}-{시도}.csv` | 제한 시간을 넘겨 다시 잡힌 작업을 늦게 끝난 worker가 덮어쓰지 못한다 |
+| 12/29 | 9. 생성 전에 데이터셋이 폐기되면 재시도 없이 FAILED | 다시 해도 결과가 같다 |
+| 12/29 | 10. CSV 헤더는 `std_name`, UTF-8 BOM 없음 | Open API도 원본 헤더를 공개하지 않는다. BOM은 프로그램에서 첫 컬럼명에 섞일 수 있다 (엑셀에서 바로 열면 한글이 깨질 수 있다) |
+| 12/29 | 11. `=`·`+` 등으로 시작하는 값도 원본 그대로 쓴다 | 값을 바꾸면 데이터가 달라진다. 엑셀 수식 실행 위험은 B-2에서 API 문서에 적는다 |
+| 12/29 | 12. 작업을 잡는 트랜잭션은 READ COMMITTED | REPEATABLE READ에서는 대기 작업이 없는 조회도 새 요청 INSERT를 막는다 (학습 테스트로 확인) |
 
 ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 시점의 데이터셋 버전. 요청 뒤 재업로드될 수 있다)
 
@@ -64,16 +70,29 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 결함 주입 5건 모두 잡음: 경쟁 복구 제거, `api_key_id` 조건 제거, 데이터셋 접근 확인 제거, 형식 비교 제거, 멱등키 collation을 `_ci`로
 - 전체 테스트 580개 통과, JaCoCo 라인 96.6% (1468/1520). 두 묶음으로 나눠 돌리고 커버리지를 합산한 값
 
+### PR B-1: worker와 파일 생성 (구현·테스트 완료 12/29, PR 전)
+- `ExportScheduler`(5초마다) → `ExportJobQueue.recoverStale` → `ExportWorker.processNext` 반복. 시도가 실패하면 그 차례는 멈추고 다음 5초에 다시 한다
+- `ExportJobQueue`: 잡기(`SKIP LOCKED`)·완료·실패 기록. 메서드마다 짧은 트랜잭션
+- `ExportFileWriter`: REPEATABLE READ 읽기 트랜잭션 하나로 5,000행씩 읽어 쓴다. 쓴 행 수가 `row_count`와 다르면 실패
+- `ExportJob`: `failAttempt`(3회 미만이면 PENDING, 다 쓰면 FAILED), `isProcessingAttempt`
+- 설정: `datagate.export.*`, 스케줄러 스레드 4개. **prod는 환경변수 `EXPORT_DIR` 필수** (없으면 앱이 뜨지 않는다)
+- `openapi`의 `DataRowQuery`·`OpenApiDatasetQuery`를 수정 없이 재사용. 둘 다 JdbcTemplate이라 `TenantContext.runAs`는 쓰지 않는다
+- 학습 테스트 9개: `SkipLockedLearningTest` 6, `ExportSnapshotLearningTest` 3 (읽기 트랜잭션 하나면 도중 재업로드가 커밋돼도 처음 버전만 보인다)
+- 테스트 +33 (학습 테스트 포함). 결함 주입 6건 모두 잡음: SKIP LOCKED 제거, 시도 번호 비교 제거, 격리 수준 낮춤, 실패 파일 삭제 제거, 제한 시간 경계, 행 수 비교 제거
+- 전체 테스트 613개 통과, JaCoCo 라인 96.7% (1591/1645). 세 묶음으로 나눠 돌리고 합산한 값
+
 ## 남은 것
 
-- [ ] PR A 머지
-- [ ] PR B 시작 전 학습 테스트: `SKIP LOCKED` 동작, 읽기 트랜잭션 중 재업로드돼도 같은 버전이 보이는지
-- [ ] PR B: 실패 재시도(PROCESSING → PENDING)와 오래된 PROCESSING 다시 잡기 전이를 `ExportJob`에 추가
-- [ ] PR B 머지 뒤 `tenant-isolation.md`의 export worker 메모 갱신
+- [ ] PR B-1 머지
+- [ ] PR B-2: `GET /exports/{jobId}/file` (PUBLISHED 확인, 409, 410)
+- [ ] PR B-2: 24시간 지난 파일 삭제. 서버가 도중에 죽어 남은 파일(완료 기록이 없는 파일)도 지운다
+- [ ] PR B-2: `tenant-isolation.md`의 export worker 메모 갱신 (`runAs`를 쓰지 않는다)
 
 ## 주의사항
 
 - 이용자 요청에서 `ExportJobRepository.findById`를 쓰지 않는다. 테넌트 필터가 없어 다른 키의 작업이 보인다
-- PR A만 머지하면 작업이 PENDING에 머문다. worker(PR B) 전에는 배포하지 않는다
+- PR B-2 전에는 배포하지 않는다. 파일이 만들어지지만 받을 수 없고 지워지지도 않는다
+- 파일을 만드는 동안 DB 연결 1개를 계속 쓴다
+- 테스트 프로필은 worker를 끄고(`worker-cron: "-"`) 2행씩 읽는다. 테스트가 `ExportWorker.processNext()`를 직접 부른다
 - 같은 멱등키의 작업이 FAILED여도 같은 작업을 돌려준다. 다시 만들려면 새 `Idempotency-Key`가 필요하다
 - 테스트에서 `api_key`·`dataset`을 지우기 전에 `export_job`을 먼저 지운다 (FK)
