@@ -46,7 +46,7 @@ DataGate를 AWS EC2 서버 한 대에 올려 `http://<공인 IP>/swagger-ui.html
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
 | 이름 | `datagate` | 목록에서 알아보기 위한 이름 |
-| OS 이미지(AMI) | Quick Start → **Ubuntu** → Ubuntu Server **24.04 LTS** | 아래 명령이 Ubuntu 기준이다 |
+| OS 이미지(AMI) | Quick Start → **Ubuntu** → Ubuntu Server **26.04 LTS** | 아래 명령이 Ubuntu 기준이다 |
 | 아키텍처 | **64비트(x86)** | PC에서 만든 이미지가 x86용이다. Arm을 고르면 앱이 실행되지 않는다 |
 | 인스턴스 유형 | **t3.small** | 메모리 2GB. micro(1GB)는 부족하다 |
 | 키 페어 | **새 키 페어 생성** → 이름 `datagate-key`, RSA, **.pem** | 다운로드는 **이때 한 번만** 된다 |
@@ -140,6 +140,8 @@ sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin d
 sudo usermod -aG docker ubuntu
 exit
 ```
+
+PowerShell 창을 새로 열었다면 변수가 비어 있으므로 3단계의 `$IP`, `$KEY` 두 줄을 먼저 다시 넣는다.
 
 ```powershell
 ssh -i $KEY ubuntu@$IP
@@ -238,7 +240,8 @@ docker image prune -f
 
 | 증상 | 확인할 것 |
 | --- | --- |
-| SSH가 `Connection timed out` | 내 IP가 바뀌었을 수 있다(카페, 공유기 재시작). 보안 그룹의 22번 규칙 소스를 **내 IP**로 다시 저장한다 |
+| SSH가 `Connection timed out` | 내 IP가 바뀌었을 수 있다(카페, 공유기 재시작). **[내 PC]** `curl.exe https://checkip.amazonaws.com`으로 지금 IP를 확인하고, 보안 그룹의 22번 규칙 소스를 **사용자 지정** → `<확인한 IP>/32`로 저장한다. 콘솔의 **내 IP**는 브라우저 기준이라 VPN 등을 쓰면 SSH가 나가는 IP와 다를 수 있다 |
+| SSH가 `Identity file ubuntu@ not accessible` | `$IP`, `$KEY`가 비어 있다. 3단계의 두 줄을 다시 넣는다 |
 | SSH가 `UNPROTECTED PRIVATE KEY FILE` | 3단계의 `icacls` 명령을 다시 실행한다 |
 | SSH가 `Permission denied (publickey)` | 사용자 이름이 `ubuntu`인지, 키 파일이 맞는지 본다 |
 | 브라우저에서 접속 안 됨 | 주소가 `http`인지, 보안 그룹에 80번이 있는지, `docker compose ps`가 healthy인지 순서대로 본다 |
