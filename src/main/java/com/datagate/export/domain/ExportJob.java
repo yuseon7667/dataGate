@@ -1,0 +1,169 @@
+package com.datagate.export.domain;
+
+import com.datagate.common.common.BaseTimeEntity;
+import com.datagate.common.error.InvalidStateException;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.LocalDateTime;
+import java.util.Objects;
+
+/**
+ * 비동기 다운로드 작업 (FR-11). 상태는 도메인 메서드로만 바뀐다: PENDING → PROCESSING → COMPLETED / FAILED.
+ *
+ * <p><b>테넌트 필터를 달지 않는다</b> (docs/handoff/export.md 결정 6). 이 작업은 API 키 이용자만 다루고, Open API 요청에는
+ * TenantContext가 없어 필터를 달아도 꺼져 있다. 대신 이용자 조회는 반드시 {@code api_key_id}를 조건에 넣는다.
+ *
+ * <p>데이터셋과 API 키는 ID로만 든다 (다른 기능의 엔티티에 의존하지 않게).
+ */
+@Entity
+@Table(name = "export_job")
+public class ExportJob extends BaseTimeEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "dataset_id", nullable = false, updatable = false)
+    private Long datasetId;
+
+    @Column(name = "api_key_id", nullable = false, updatable = false)
+    private Long apiKeyId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "file_format", nullable = false, updatable = false, length = 10)
+    private ExportFormat fileFormat;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private ExportJobStatus status;
+
+    /** 파일을 만든 시점의 데이터셋 버전. 완료 전에는 null */
+    @Column(name = "dataset_version")
+    private Integer datasetVersion;
+
+    /** 서버 안의 파일 위치. 응답에 내보내지 않는다 */
+    @Column(name = "file_path", length = 500)
+    private String filePath;
+
+    @Column(name = "idempotency_key", nullable = false, updatable = false, length = IdempotencyKey.MAX_LENGTH)
+    private String idempotencyKey;
+
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount;
+
+    @Column(name = "started_at")
+    private LocalDateTime startedAt;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
+
+    /** 파일 보관 기한 */
+    @Column(name = "expires_at")
+    private LocalDateTime expiresAt;
+
+    /** 운영자용 실패 원인. 내부 정보가 들어갈 수 있어 응답에 내보내지 않는다 */
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String errorMessage;
+
+    protected ExportJob() {
+    }
+
+    public ExportJob(Long datasetId, Long apiKeyId, ExportFormat fileFormat, IdempotencyKey idempotencyKey) {
+        this.datasetId = Objects.requireNonNull(datasetId, "datasetId");
+        this.apiKeyId = Objects.requireNonNull(apiKeyId, "apiKeyId");
+        this.fileFormat = Objects.requireNonNull(fileFormat, "fileFormat");
+        this.idempotencyKey = Objects.requireNonNull(idempotencyKey, "idempotencyKey").value();
+        this.status = ExportJobStatus.PENDING;
+        this.attemptCount = 0;
+    }
+
+    /** PENDING → PROCESSING. 시도 횟수를 1 올린다. */
+    public void start(LocalDateTime now) {
+        requireStatus(ExportJobStatus.PENDING, "시작");
+        this.status = ExportJobStatus.PROCESSING;
+        this.startedAt = Objects.requireNonNull(now, "now");
+        this.attemptCount++;
+    }
+
+    /** PROCESSING → COMPLETED. */
+    public void complete(int datasetVersion, String filePath, LocalDateTime now, LocalDateTime expiresAt) {
+        requireStatus(ExportJobStatus.PROCESSING, "완료");
+        this.filePath = Objects.requireNonNull(filePath, "filePath");
+        this.completedAt = Objects.requireNonNull(now, "now");
+        this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
+        this.datasetVersion = datasetVersion;
+        this.status = ExportJobStatus.COMPLETED;
+    }
+
+    /** PROCESSING → FAILED. */
+    public void fail(String errorMessage) {
+        requireStatus(ExportJobStatus.PROCESSING, "실패 처리");
+        this.errorMessage = errorMessage;
+        this.status = ExportJobStatus.FAILED;
+    }
+
+    private void requireStatus(ExportJobStatus required, String action) {
+        if (status != required) {
+            throw new InvalidStateException("다운로드 작업 상태가 " + status + "라 " + action + "할 수 없습니다.");
+        }
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public Long getDatasetId() {
+        return datasetId;
+    }
+
+    public Long getApiKeyId() {
+        return apiKeyId;
+    }
+
+    public ExportFormat getFileFormat() {
+        return fileFormat;
+    }
+
+    public ExportJobStatus getStatus() {
+        return status;
+    }
+
+    public Integer getDatasetVersion() {
+        return datasetVersion;
+    }
+
+    public String getFilePath() {
+        return filePath;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public int getAttemptCount() {
+        return attemptCount;
+    }
+
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public LocalDateTime getExpiresAt() {
+        return expiresAt;
+    }
+
+    public String getErrorMessage() {
+        return errorMessage;
+    }
+}
