@@ -12,9 +12,10 @@ import java.time.Duration;
  * @param batchSize         한 번에 읽을 행 수. 메모리 사용량이 이 값에 비례한다
  * @param retention         완료된 파일 보관 기간
  * @param processingTimeout PROCESSING이 이 시간을 넘으면 멈춘 작업으로 보고 다시 잡는다
+ * @param maxJobsPerKey     API 키 하나가 동시에 가질 수 있는 작업 수 (대기·처리 중 + 보관 기간이 남은 완료)
  */
 @ConfigurationProperties(prefix = "datagate.export")
-public record ExportProperties(Path dir, int batchSize, Duration retention, Duration processingTimeout) {
+public record ExportProperties(Path dir, int batchSize, Duration retention, Duration processingTimeout, int maxJobsPerKey) {
 
     public ExportProperties {
         if (dir == null || dir.toString().isBlank()) {
@@ -22,6 +23,9 @@ public record ExportProperties(Path dir, int batchSize, Duration retention, Dura
         }
         if (batchSize < 1) {
             throw new IllegalStateException("datagate.export.batch-size는 1 이상이어야 합니다.");
+        }
+        if (maxJobsPerKey < 1) {
+            throw new IllegalStateException("datagate.export.max-jobs-per-key는 1 이상이어야 합니다.");
         }
         requirePositive(retention, "retention");
         requirePositive(processingTimeout, "processing-timeout");
