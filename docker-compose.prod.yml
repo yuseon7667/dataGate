@@ -1,0 +1,86 @@
+# EC2 운영용. 사용법은 docs/deploy-ec2.md
+#   docker compose -f docker-compose.prod.yml up -d
+# 비밀값은 서버의 .env 에만 둔다 (.env.example 과 같은 이름 4개). 로컬과 다른 값을 쓴다
+name: datagate
+
+# 로그 파일이 디스크를 채우지 않게 컨테이너마다 최대 30MB로 제한한다
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # MySQL·Redis는 ports를 두지 않는다. 같은 compose 안의 앱만 접속할 수 있다
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: datagate
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # localhost(소켓)가 아니라 127.0.0.1(TCP)로 본다. 첫 기동 때 잠깐 뜨는 초기화용 서버는 TCP를 열지 않는다
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+
+  app:
+    # 서버에서 빌드하지 않고 만들어 둔 이미지를 쓴다. CD에서는 APP_IMAGE로 GHCR 이미지를 지정한다
+    image: ${APP_IMAGE:-datagate-app:local}
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:mysql://mysql:3306/datagate?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET}
+      EXPORT_DIR: /data/exports
+      TZ: Asia/Seoul   # 없으면 UTC라 키 만료 등이 9시간 어긋난다
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    ports:
+      - "80:8080"
+    volumes:
+      - export-data:/data/exports
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Redis 장애 때도 API는 응답하므로(FR-09 fail-open) /actuator/health 대신 readiness로 본다
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    logging: *logging
+
+volumes:
+  mysql-data:
+  redis-data:
+  export-data:
