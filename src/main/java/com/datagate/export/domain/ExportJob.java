@@ -127,6 +127,19 @@ public class ExportJob extends BaseTimeEntity {
         this.status = ExportJobStatus.PENDING;
     }
 
+    /** 보관 기한이 됐는가. 기한 시각 정각부터 만료다. 완료 전이면 false. */
+    public boolean isExpired(LocalDateTime now) {
+        return status == ExportJobStatus.COMPLETED && !now.isBefore(expiresAt);
+    }
+
+    /** 만료된 파일을 지웠다고 기록한다. 상태는 COMPLETED로 남는다. */
+    public void removeFile(LocalDateTime now) {
+        if (!isExpired(now)) {
+            throw new InvalidStateException("보관 기한이 지나지 않은 다운로드 파일은 지울 수 없습니다.");
+        }
+        this.filePath = null;
+    }
+
     /** 이 시도가 아직 유효한가. 오래 걸려 다른 worker가 다시 잡았으면 시도 번호가 달라져 false다. */
     public boolean isProcessingAttempt(int attempt) {
         return status == ExportJobStatus.PROCESSING && attemptCount == attempt;

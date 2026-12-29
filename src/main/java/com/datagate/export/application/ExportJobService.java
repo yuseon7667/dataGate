@@ -7,28 +7,41 @@ import com.datagate.export.domain.IdempotencyKey;
 import com.datagate.export.infra.ExportJobRepository;
 import com.datagate.openapi.application.OpenApiDatasetService;
 import com.datagate.openapi.domain.OpenApiPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
- * 다운로드 작업 요청과 상태 조회 (FR-11). 파일은 만들지 않고 작업만 등록한다.
+ * 다운로드 작업 요청, 상태 조회, 완성된 파일 찾기 (FR-11). 파일을 만드는 일은 {@link ExportWorker}가 한다.
  */
 @Service
 public class ExportJobService {
 
+    private static final Logger log = LoggerFactory.getLogger(ExportJobService.class);
     static final String NOT_FOUND_MESSAGE = "다운로드 작업을 찾을 수 없습니다.";
 
     private final ExportJobRepository exportJobRepository;
     private final OpenApiDatasetService datasetService;
+    private final ExportProperties properties;
+    private final Clock clock;
 
-    public ExportJobService(ExportJobRepository exportJobRepository, OpenApiDatasetService datasetService) {
+    public ExportJobService(ExportJobRepository exportJobRepository, OpenApiDatasetService datasetService,
+                            ExportProperties properties, Clock clock) {
         this.exportJobRepository = exportJobRepository;
         this.datasetService = datasetService;
+        this.properties = properties;
+        this.clock = clock;
     }
 
     /**
@@ -63,6 +76,45 @@ public class ExportJobService {
     public ExportJob get(OpenApiPrincipal principal, long jobId) {
         return exportJobRepository.findByIdAndApiKeyId(jobId, principal.apiKeyId())
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "NOT_FOUND", NOT_FOUND_MESSAGE));
+    }
+
+    /**
+     * 내려받을 파일. 확인 순서: 작업(404) → 데이터셋이 아직 PUBLISHED인지(404) → 완료 여부(409) → 보관 기한(410).
+     * 파일을 열지 않고 위치만 돌려준다. 전송하는 동안 트랜잭션(DB 연결)을 잡고 있지 않기 위해서다.
+     */
+    @Transactional(readOnly = true)
+    public ExportFile getFile(OpenApiPrincipal principal, long jobId) {
+        ExportJob job = get(principal, jobId);
+        datasetService.get(principal, job.getDatasetId()); // 파일을 만든 뒤 폐기된 데이터셋도 막는다
+
+        switch (job.getStatus()) {
+            case PENDING, PROCESSING -> throw new BusinessException(HttpStatus.CONFLICT, "EXPORT_NOT_READY",
+                    "파일을 만드는 중입니다. 작업 상태가 COMPLETED가 된 뒤 받으세요.");
+            case FAILED -> throw new BusinessException(HttpStatus.CONFLICT, "EXPORT_FAILED",
+                    "파일을 만들지 못했습니다. 새 Idempotency-Key로 다시 요청하세요.");
+            case COMPLETED -> {
+            }
+        }
+        if (job.isExpired(LocalDateTime.now(clock))) {
+            throw expired();
+        }
+        Path path = properties.dir().resolve(job.getFilePath());
+        if (!Files.isRegularFile(path)) {
+            // 이용자가 할 일은 만료와 같으므로 같은 응답을 주고, 서버 문제는 로그로 남긴다
+            log.error("보관 기한 전인데 export 파일이 없습니다: jobId={}, file={}", jobId, path);
+            throw expired();
+        }
+        String extension = job.getFileFormat().name().toLowerCase(Locale.ROOT);
+        return new ExportFile(path, "dataset-" + job.getDatasetId() + "-v" + job.getDatasetVersion() + "." + extension, job.getFileFormat());
+    }
+
+    private static BusinessException expired() {
+        return new BusinessException(HttpStatus.GONE, "EXPORT_EXPIRED",
+                "파일 보관 기간이 지났습니다. 새 Idempotency-Key로 다시 요청하세요.");
+    }
+
+    /** @param downloadName 이용자에게 보일 파일 이름. 서버 안의 이름과 다르다 */
+    public record ExportFile(Path path, String downloadName, ExportFormat format) {
     }
 
     private Optional<ExportJob> findExisting(OpenApiPrincipal principal, IdempotencyKey key) {

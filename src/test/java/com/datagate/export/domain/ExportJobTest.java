@@ -130,6 +130,30 @@ class ExportJobTest {
         assertThat(job.getErrorMessage()).hasSize(1000);
     }
 
+    @Test
+    @DisplayName("보관 기한 정각부터 만료다. 만료 전에는 파일을 지웠다고 기록할 수 없다")
+    void expiry() {
+        ExportJob job = completed();
+        LocalDateTime expiresAt = NOW.plusHours(24);
+
+        assertThat(job.isExpired(expiresAt.minusSeconds(1))).isFalse();
+        assertThatThrownBy(() -> job.removeFile(expiresAt.minusSeconds(1))).isInstanceOf(InvalidStateException.class);
+        assertThat(job.getFilePath()).isEqualTo("1.csv");
+
+        assertThat(job.isExpired(expiresAt)).isTrue();
+        job.removeFile(expiresAt);
+        assertThat(job.getFilePath()).isNull();
+        assertThat(job.getStatus()).isEqualTo(ExportJobStatus.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("완료되지 않은 작업은 만료되지 않는다")
+    void unfinishedNeverExpires() {
+        for (ExportJob job : new ExportJob[]{pending(), processing(), failed()}) {
+            assertThat(job.isExpired(NOW.plusYears(1))).isFalse();
+        }
+    }
+
     private static ExportJob pending() {
         return new ExportJob(1L, 2L, ExportFormat.CSV, new IdempotencyKey("k"));
     }

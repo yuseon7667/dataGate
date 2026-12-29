@@ -1,6 +1,7 @@
 package com.datagate.export.infra;
 
 import com.datagate.export.domain.ExportJob;
+import com.datagate.export.domain.ExportJobStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -8,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -19,6 +21,9 @@ public interface ExportJobRepository extends JpaRepository<ExportJob, Long> {
     Optional<ExportJob> findByIdAndApiKeyId(Long id, Long apiKeyId);
 
     Optional<ExportJob> findByApiKeyIdAndIdempotencyKey(Long apiKeyId, String idempotencyKey);
+
+    /** 파일 정리 전용: 보관 기한이 됐는데 파일이 아직 남은 작업. */
+    List<ExportJob> findByStatusAndFilePathIsNotNullAndExpiresAtLessThanEqual(ExportJobStatus status, LocalDateTime now);
 
     // ---------- worker 전용. 트랜잭션 안에서만 부른다 (잠금은 트랜잭션이 끝날 때 풀린다) ----------
 

@@ -64,6 +64,7 @@ datagate:
     retention: 24h              # 완료된 파일 보관 기간
     processing-timeout: 10m     # 이 시간을 넘긴 PROCESSING은 멈춘 작업으로 보고 다시 잡는다. PR C 측정 뒤 다시 정한다
     worker-cron: "*/5 * * * * *"   # 대기 작업 확인 주기 (5초)
+    cleanup-cron: "0 20 * * * *"   # 만료된 파일과 주인 없는 파일 삭제. 매시 20분
 
 jwt:
   access-token-validity: 1h   # secret은 프로필별 파일에서 환경변수로 받는다
