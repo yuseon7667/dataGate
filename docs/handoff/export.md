@@ -1,6 +1,6 @@
 # 대용량 비동기 다운로드 (FR-11, 진행 중)
 
-- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `feat/fr-11-export-worker`)
+- 기준일: 2026-12-29 (PR A는 main `cec800e`에 머지, PR B-1은 `7b4ac8d`에 머지, PR B-2는 `feat/fr-11-export-download`)
 - 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드
 - 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29~31에 한다
 - 완료 기준 (Notion ③)
@@ -20,14 +20,14 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 ### 다른 기능에서 넘겨받은 조건
 - `dataset.md`: 여러 트랜잭션으로 나눠 읽으면 재업로드 때 두 버전이 섞인다 → 결정 4
 - `open-api.md`: Open API 요청에는 TenantContext가 없다. 범위는 키의 데이터셋(`OpenApiPrincipal.datasetId`), 호출마다 PUBLISHED 확인
-- `tenant-isolation.md`: export worker는 `TenantContext.runAs`로 감싼다고 적혀 있다 → 결정 6과 다르다. PR B에서 worker 방식을 확정하고 그 문서를 고친다
+- `tenant-isolation.md`: export worker는 `TenantContext`를 쓰지 않는 것으로 확정하고 그 문서를 고쳤다 (PR B-2)
 - Notion ERD 3-9 ExportJob
 
 ## PR 계획
 
 - [x] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지 (#48)
-- [ ] PR B-1: worker, CSV/ZIP 생성, 재시도 (구현·테스트 완료, PR 전)
-- [ ] PR B-2: 파일 다운로드, 만료 파일 삭제
+- [x] PR B-1: worker, CSV/ZIP 생성, 재시도 (#49)
+- [ ] PR B-2: 파일 다운로드, 만료 파일 삭제 (구현·테스트 완료, PR 전)
 - [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치
 
 ## 결정사항
@@ -46,11 +46,14 @@ API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래
 | 12/29 | 10. CSV 헤더는 `std_name`, UTF-8 BOM 없음 | Open API도 원본 헤더를 공개하지 않는다. BOM은 프로그램에서 첫 컬럼명에 섞일 수 있다 (엑셀에서 바로 열면 한글이 깨질 수 있다) |
 | 12/29 | 11. `=`·`+` 등으로 시작하는 값도 원본 그대로 쓴다 | 값을 바꾸면 데이터가 달라진다. 엑셀 수식 실행 위험은 B-2에서 API 문서에 적는다 |
 | 12/29 | 12. 작업을 잡는 트랜잭션은 READ COMMITTED | REPEATABLE READ에서는 대기 작업이 없는 조회도 새 요청 INSERT를 막는다 (학습 테스트로 확인) |
+| 12/29 | 13. FAILED 작업의 파일 요청은 409 `EXPORT_FAILED`, 만드는 중이면 409 `EXPORT_NOT_READY` | 이용자 프로그램이 더 기다릴지 멈출지 구분한다 |
+| 12/29 | 14. 보관 기한 전인데 디스크에 파일이 없으면 만료와 같은 410 + 서버 error 로그 | 이용자가 할 일(새 `Idempotency-Key`로 다시 요청)이 같다 |
+| 12/29 | 15. 만료 파일은 디스크에서 먼저 지우고 `file_path`를 비운다. 작업 행과 COMPLETED 상태는 남긴다 | 반대 순서면 중간에 실패했을 때 어느 작업의 것인지 모르는 파일이 남는다 |
 
 ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 시점의 데이터셋 버전. 요청 뒤 재업로드될 수 있다)
 
 ### 아직 안 정한 것
-- 키별 동시 작업 수 제한: 없으면 키 하나가 디스크를 채울 수 있다. **배포 전에** 넣을지 정한다
+- 키별 작업 수 제한의 한도: PR C에서 50만 행 파일 크기를 잰 뒤 정하고 별도 PR로 넣는다. **배포 전 필수** (지금은 FREE 키 하나로 하루 최대 1,000건 요청 가능)
 
 ### 범위 밖
 - 작업 취소, 진행률, 필터를 적용한 다운로드
@@ -70,7 +73,7 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 결함 주입 5건 모두 잡음: 경쟁 복구 제거, `api_key_id` 조건 제거, 데이터셋 접근 확인 제거, 형식 비교 제거, 멱등키 collation을 `_ci`로
 - 전체 테스트 580개 통과, JaCoCo 라인 96.6% (1468/1520). 두 묶음으로 나눠 돌리고 커버리지를 합산한 값
 
-### PR B-1: worker와 파일 생성 (구현·테스트 완료 12/29, PR 전)
+### PR B-1: worker와 파일 생성 (#49, 12/29 머지)
 - `ExportScheduler`(5초마다) → `ExportJobQueue.recoverStale` → `ExportWorker.processNext` 반복. 시도가 실패하면 그 차례는 멈추고 다음 5초에 다시 한다
 - `ExportJobQueue`: 잡기(`SKIP LOCKED`)·완료·실패 기록. 메서드마다 짧은 트랜잭션
 - `ExportFileWriter`: REPEATABLE READ 읽기 트랜잭션 하나로 5,000행씩 읽어 쓴다. 쓴 행 수가 `row_count`와 다르면 실패
@@ -81,17 +84,26 @@ ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 �
 - 테스트 +33 (학습 테스트 포함). 결함 주입 6건 모두 잡음: SKIP LOCKED 제거, 시도 번호 비교 제거, 격리 수준 낮춤, 실패 파일 삭제 제거, 제한 시간 경계, 행 수 비교 제거
 - 전체 테스트 613개 통과, JaCoCo 라인 96.7% (1591/1645). 세 묶음으로 나눠 돌리고 합산한 값
 
+### PR B-2: 파일 다운로드와 만료 삭제 (구현·테스트 완료 12/29, PR 전)
+- `GET /open-api/v1/exports/{jobId}/file`: 작업 404 → PUBLISHED 404 → 상태 409 → 만료 410 순서로 확인. 파일 이름 `dataset-{id}-v{버전}.csv|zip`
+  - Spring의 Resource 응답이라 메모리에 올리지 않고 보내고 `Range`(이어받기)를 지원한다. Range 요청도 1회 호출로 센다
+  - 전송 중에는 트랜잭션(DB 연결)을 잡지 않는다
+  - `ExportController`에 `BusinessException` 처리기를 따로 둔다. 없으면 `Accept: text/csv`로 부른 요청의 오류가 JSON으로 나가지 않는다 (결함 주입으로 확인)
+- `ExportCleanupService`(매시 20분): 만료 파일 삭제, 주인 없는 파일(24시간 지남 + `{jobId}-{시도}` 이름 + 기록 없음 + 만드는 중 아님) 삭제
+- 엑셀 수식 위험 안내는 `@Operation` 설명에 적었다
+- 테스트 +15. 결함 주입 7건 모두 잡음: JSON 오류 처리기 제거, PUBLISHED 확인 제거, 만료 경계, `api_key_id` 조건 제거, 파일 이름 검사 완화, 사용 중 확인 제거, 파일 존재 확인 제거
+- 전체 테스트 628개 통과, JaCoCo 라인 96.8% (1672/1728). 네 묶음으로 나눠 돌리고 합산한 값
+
 ## 남은 것
 
-- [ ] PR B-1 머지
-- [ ] PR B-2: `GET /exports/{jobId}/file` (PUBLISHED 확인, 409, 410)
-- [ ] PR B-2: 24시간 지난 파일 삭제. 서버가 도중에 죽어 남은 파일(완료 기록이 없는 파일)도 지운다
-- [ ] PR B-2: `tenant-isolation.md`의 export worker 메모 갱신 (`runAs`를 쓰지 않는다)
+- [ ] PR B-2 머지
+- [ ] PR C: 50만 행 생성 중 힙 사용량·시간·파일 크기 측정, 전체 적재 방식과 비교(NFR-04). 제한 시간 10분이 맞는지 확인
+- [ ] 키별 작업 수 제한 (배포 전 필수)
 
 ## 주의사항
 
 - 이용자 요청에서 `ExportJobRepository.findById`를 쓰지 않는다. 테넌트 필터가 없어 다른 키의 작업이 보인다
-- PR B-2 전에는 배포하지 않는다. 파일이 만들어지지만 받을 수 없고 지워지지도 않는다
+- 키별 작업 수 제한 전에는 배포하지 않는다. 키 하나가 디스크를 채울 수 있다
 - 파일을 만드는 동안 DB 연결 1개를 계속 쓴다
 - 테스트 프로필은 worker를 끄고(`worker-cron: "-"`) 2행씩 읽는다. 테스트가 `ExportWorker.processNext()`를 직접 부른다
 - 같은 멱등키의 작업이 FAILED여도 같은 작업을 돌려준다. 다시 만들려면 새 `Idempotency-Key`가 필요하다

@@ -68,7 +68,7 @@
         필터 우회 경로 추가: `openapi/infra/OpenApiKeyLookup`(JPQL, TenantContext 있으면 거부), `OpenApiDatasetQuery`(JdbcTemplate, 모든 쿼리에 `status = 'PUBLISHED'`), `DataRowQuery`(JdbcTemplate, 모든 쿼리에 `dataset_id = ?`. PUBLISHED는 같은 트랜잭션에서 먼저 확인)
   - [x] FR-10 사용량: `usage_daily`에 두 테넌트 컬럼 + 같은 `in` 필터 조건 (#46, 12/22). 조회는 엔티티 + 필터.
         필터 우회 경로 추가: `usage/infra/JdbcUsageDailyStore`(JdbcTemplate, 집계 배치 전용. `api_key`에서 두 테넌트 id를 읽어 upsert. `UsageAggregationService`가 TenantContext가 있으면 거부)
-  - FR-09 export worker: `TenantContext.runAs`로 감싸고 그 안에서 트랜잭션 시작
+  - [x] FR-11 export worker: `TenantContext`를 쓰지 않는다. PUBLISHED를 확인하는 `OpenApiDatasetQuery`와 `DataRowQuery`로 읽는다 (#49, 12/29)
 
 ## 결정사항
 
