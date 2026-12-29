@@ -1,0 +1,79 @@
+# 대용량 비동기 다운로드 (FR-11, 진행 중)
+
+- 기준일: 2026-12-29 (main `ec2439e`에서 시작)
+- 이슈: [#12](https://github.com/yuseon7667/dataGate/issues/12) [FR-11] 대용량 비동기 다운로드
+- 일정 (Notion ①): 12/26 요청 API·worker, 12/27 스트리밍 CSV/ZIP·50만 행 측정. 밀려서 12/29~31에 한다
+- 완료 기준 (Notion ③)
+  - FR-11: **202 + jobId, 상태 조회, 같은 요청 중복 실행 없음**
+  - NFR-04: 50만 행 생성 중 힙 사용량 기록, 전체 적재 방식과 비교
+
+## 목표
+
+API 키 이용자가 데이터셋 전체를 CSV·ZIP 파일로 받는다. 오래 걸리므로 요청은 바로 202로 받고, worker가 뒤에서 파일을 만든다.
+
+| API (`X-API-Key` 인증) | 응답 | PR |
+| --- | --- | --- |
+| `POST /open-api/v1/datasets/{datasetId}/exports` (`Idempotency-Key` 헤더, 본문 `{"format":"CSV"}`) | 202 + jobId | A |
+| `GET /open-api/v1/exports/{jobId}` | 상태 | A |
+| `GET /open-api/v1/exports/{jobId}/file` | 파일. 미완료 409, 보관 기간 지남 410 | B |
+
+### 다른 기능에서 넘겨받은 조건
+- `dataset.md`: 여러 트랜잭션으로 나눠 읽으면 재업로드 때 두 버전이 섞인다 → 결정 4
+- `open-api.md`: Open API 요청에는 TenantContext가 없다. 범위는 키의 데이터셋(`OpenApiPrincipal.datasetId`), 호출마다 PUBLISHED 확인
+- `tenant-isolation.md`: export worker는 `TenantContext.runAs`로 감싼다고 적혀 있다 → 결정 6과 다르다. PR B에서 worker 방식을 확정하고 그 문서를 고친다
+- Notion ERD 3-9 ExportJob
+
+## PR 계획
+
+- [ ] PR A: `export_job` 테이블(V8), 요청·상태 조회 API, 중복 요청 방지
+- [ ] PR B: worker, CSV/ZIP 생성, 파일 다운로드, 만료 파일 삭제
+- [ ] PR C: 50만 행 메모리·시간 측정(NFR-04), README 수치
+
+## 결정사항
+
+| 날짜 | 결정 | 이유 |
+| --- | --- | --- |
+| 12/29 | 1. 같은 `Idempotency-Key`로 다시 요청하면 기존 jobId를 202로 준다. 형식(CSV/ZIP)이 다르면 409 | 동시에 와도 `UNIQUE(api_key_id, idempotency_key)`가 하나만 남긴다 |
+| 12/29 | 2. worker의 작업 잡기 / 파일 생성 / 완료 기록은 **트랜잭션을 나눈다** | 파일을 만드는 내내 작업 행을 잠그지 않는다 |
+| 12/29 | 3. PROCESSING이 10분을 넘으면 다시 잡는다. 최대 3회 시도 | 서버가 중간에 죽으면 작업이 영원히 멈춘다. 10분은 PR C 측정 뒤 다시 정한다 |
+| 12/29 | 4. 행은 **읽기 트랜잭션 하나** 안에서 row_no 순으로 5,000행씩 읽는다 | 메모리가 행 수에 비례하지 않고, 도중에 재업로드돼도 버전이 섞이지 않는다 |
+| 12/29 | 5. 파일은 서버 디스크에 두고 24시간 뒤 지운다 | EC2 한 대라 충분하다. 서버가 늘면 공유 저장소(S3 등)가 필요하다 |
+| 12/29 | 6. ERD대로 테넌트 컬럼 없이, 이용자 조회에는 항상 `api_key_id` 조건을 건다 | Open API에는 TenantContext가 없어 필터를 달아도 꺼져 있다 |
+| 12/29 | 7. 스케줄러 스레드를 1개에서 4개로 늘린다 (PR B, `application.yml`) | 1개면 긴 다운로드가 키 만료·사용량 집계를 막는다 |
+
+ERD에 없는 컬럼 1개를 추가한다: `dataset_version` (파일을 만든 시점의 데이터셋 버전. 요청 뒤 재업로드될 수 있다)
+
+### 아직 안 정한 것
+- 키별 동시 작업 수 제한: 없으면 키 하나가 디스크를 채울 수 있다. **배포 전에** 넣을지 정한다
+
+### 범위 밖
+- 작업 취소, 진행률, 필터를 적용한 다운로드
+
+## 완료된 것
+
+### PR A: 요청·상태 조회 API (구현·테스트 완료 12/29)
+- `V8__create_export_job.sql`: ERD + `dataset_version`. `idempotency_key`만 `utf8mb4_bin` (테이블 기본 `_ci`면 `abc`와 `ABC`가 같은 요청이 된다)
+- `export/domain`: `ExportJob`(`start`·`complete`·`fail`로만 상태 변경), `IdempotencyKey`(1~100자, 공백 없는 ASCII), `ExportFormat`, `ExportJobStatus`
+- `export/application/ExportJobService`
+  - `request`: 데이터셋 접근 404(`OpenApiDatasetService.get` 재사용) → 멱등키 400 → 형식 다름 409 `IDEMPOTENCY_KEY_REUSED`
+  - **트랜잭션으로 묶지 않는다**(`NOT_SUPPORTED`). 동시 요청에서 진 쪽이 UNIQUE에 걸린 뒤 이긴 쪽 작업을 새 트랜잭션에서 읽어 돌려준다
+  - `get`: `id + api_key_id`로 조회. 다른 키의 작업은 없는 작업과 같은 404
+- `export/api/ExportController`: 202 + `Location`. 응답에 `file_path`·`error_message`를 넣지 않는다
+- 다른 기능 코드 수정 없음 (`openapi`의 `OpenApiPrincipal`·`OpenApiDatasetService`를 읽기만)
+- 테스트 +27: `IdempotencyKeyTest` 10, `ExportJobTest` 6, `ExportRequestIntegrationTest` 11 (동시 요청 8개 → 작업 1개 포함)
+- 결함 주입 5건 모두 잡음: 경쟁 복구 제거, `api_key_id` 조건 제거, 데이터셋 접근 확인 제거, 형식 비교 제거, 멱등키 collation을 `_ci`로
+- 전체 테스트 580개 통과, JaCoCo 라인 96.6% (1468/1520). 두 묶음으로 나눠 돌리고 커버리지를 합산한 값
+
+## 남은 것
+
+- [ ] PR A 머지
+- [ ] PR B 시작 전 학습 테스트: `SKIP LOCKED` 동작, 읽기 트랜잭션 중 재업로드돼도 같은 버전이 보이는지
+- [ ] PR B: 실패 재시도(PROCESSING → PENDING)와 오래된 PROCESSING 다시 잡기 전이를 `ExportJob`에 추가
+- [ ] PR B 머지 뒤 `tenant-isolation.md`의 export worker 메모 갱신
+
+## 주의사항
+
+- 이용자 요청에서 `ExportJobRepository.findById`를 쓰지 않는다. 테넌트 필터가 없어 다른 키의 작업이 보인다
+- PR A만 머지하면 작업이 PENDING에 머문다. worker(PR B) 전에는 배포하지 않는다
+- 같은 멱등키의 작업이 FAILED여도 같은 작업을 돌려준다. 다시 만들려면 새 `Idempotency-Key`가 필요하다
+- 테스트에서 `api_key`·`dataset`을 지우기 전에 `export_job`을 먼저 지운다 (FK)
