@@ -218,6 +218,12 @@ Test-NetConnection $IP -Port 3306
 Test-NetConnection $IP -Port 6379
 ```
 
+**[내 PC]** API 흐름 전체(회원가입 → 업로드 → 키 발급 → 조회 → 다운로드)를 시험한다. 마지막 줄이 `실패 0`이면 된다. 실행할 때마다 가짜 테넌트 2개가 DB에 남는다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\smoke-test.ps1 -BaseUrl "http://$IP"
+```
+
 **[서버]** 재부팅해도 저절로 뜨는지 본다. 접속이 끊기고, 1~3분 뒤 위 확인을 다시 하면 된다.
 
 ```bash
