@@ -64,9 +64,12 @@ jobs:
           password: ${{ github.token }}
 
       # 앱이 안 바뀌었으면(문서만 수정 등) 캐시 덕분에 같은 다이제스트가 나오고, 서버는 앱을 재시작하지 않는다.
-      # provenance에는 실행 정보가 들어가 매번 다이제스트가 달라지므로 끈다
+      # provenance에는 실행 정보가 들어가 매번 다이제스트가 달라지므로 끈다.
+      # 캐시를 써도 이미지에 적히는 빌드 시각이 조금씩 달라져서 SOURCE_DATE_EPOCH로 고정한다 (이미지 생성일은 1970년으로 보인다)
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: 0
         with:
           context: .
           platforms: linux/amd64
