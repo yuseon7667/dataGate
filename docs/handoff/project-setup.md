@@ -74,7 +74,8 @@
 - [x] 12/30 EC2 수동 배포와 외부에서 API 흐름 확인 (배포 12/29, 확인 12/30)
 - [ ] 1/2 CD(GHCR → EC2). SSH(22)를 내 IP로만 열어 GitHub Actions가 SSH로 못 들어온다. AWS SSM을 검토
 - [ ] HTTPS (도메인을 정한 뒤). 그전에는 가짜 데이터만 쓴다
-  - EC2 배포 후 `./gradlew perfTest`와 같은 조건(10만 행, 배치 500/1,000/5,000)으로 다시 재서 `datagate.upload.batch-size`(현재 5,000)가 맞는지 확인하고 README 측정 수치를 고친다
+- [x] EC2에서 배치 크기와 다운로드 시간 재측정 (12/30, `scripts/ec2-perf.sh`, README). 배치 크기 5,000 유지
+  - 측정 직후 메모리: 앱 492MB, MySQL 277MB, 여유 643MB / 1.9GB, 스왑 328MB 사용. `-Xmx512m`은 그대로 둔다
 - [x] 머지된 원격 브랜치 정리 (12/17): 11개 삭제. 머지된 PR의 head와 브랜치 끝이 같은지 확인한 뒤 지웠다. `feat/fr-04-csv-upload`의 머지 후 커밋(handoff 메모)은 ai-log로 옮기고 지움
 
 ## 결정사항
@@ -128,4 +129,4 @@
 - `rewriteBatchedStatements` 설정을 지우거나 프로필에서 덮어쓰면 대량 적재가 약 10배 느려진다. `DataRowJdbcRepositoryTest.batchIsRewrittenToSingleStatement`가 잡는다
 - 업로드 한도(413)는 Tomcat이 검사해서 MockMvc로는 재현되지 않는다. 실제 서버(RANDOM_PORT) 테스트가 필요하다
 - 테스트에서 `@TestPropertySource`나 `properties`로 설정을 바꾸면 Spring 컨텍스트가 따로 뜬다(느려짐). 꼭 필요한 곳에만 쓴다 (현재: 업로드 서비스 batch-size 2, 업로드 한도 1KB, perf rewrite 끔)
-- 성능 숫자는 로컬 Windows + Docker Desktop 기준이다. DB 왕복 비용이 운영 환경과 다를 수 있다
+- `perfTest` 숫자는 로컬 Windows + Docker Desktop 기준이라 DB 왕복 비용이 운영보다 크다. 운영 기준 값은 서버에서 `scripts/ec2-perf.sh`로 잰다 (재는 동안 운영 앱이 멈춘다)
