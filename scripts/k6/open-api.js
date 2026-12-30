@@ -4,7 +4,7 @@
 // 실행 (내 PC, 저장소 폴더):
 //   docker run --rm -v "${PWD}/scripts/k6:/scripts:ro" grafana/k6:2.4.0 run -e BASE_URL=http://<공인IP> /scripts/open-api.js
 //
-// 환경변수: VUS(50), DURATION(300초), WARMUP(60초), FILTER_VUS(5), FILTER_DURATION(60초), ROWS(100000)
+// 환경변수: VUS(50), DURATION(300초), WARMUP(60초), FILTER_VUS(5), FILTER_DURATION(60초), ROWS(100000), TARGET_P95_MS(500)
 import http from 'k6/http';
 import { check, fail } from 'k6';
 import { randomBytes } from 'k6/crypto';
@@ -18,6 +18,7 @@ const FILTER_VUS = Number(__ENV.FILTER_VUS || 5);
 const FILTER_DURATION = Number(__ENV.FILTER_DURATION || 60);
 const ROWS = Number(__ENV.ROWS || 100000);
 const PAGE_SIZE = 100;
+const TARGET_P95_MS = Number(__ENV.TARGET_P95_MS || 500);
 const GAP = 5; // 앞 시나리오의 마지막 요청이 다음 결과에 섞이지 않게 띄우는 시간(초)
 
 const scenario = (vus, duration, startTime, exec) => ({
@@ -32,9 +33,10 @@ export const options = {
         main: scenario(VUS, DURATION, WARMUP + GAP, 'pages'),
         filter: scenario(FILTER_VUS, FILTER_DURATION, WARMUP + DURATION + 2 * GAP, 'rareFilter'),
     },
-    // 목표는 첫 측정 뒤에 정한다. 태그별 수치는 threshold가 있어야 요약에 나오므로 항상 통과하는 값을 둔다
+    // 목표(NFR-03): 본 측정 p95 500ms 이하, 실패 0건. 넘으면 k6가 실패로 끝난다.
+    // 나머지는 목표가 아니다. 태그별 수치는 threshold가 있어야 요약에 나오므로 항상 통과하는 값을 둔다
     thresholds: {
-        'http_req_duration{scenario:main}': ['p(95)>=0'],
+        'http_req_duration{scenario:main}': [`p(95)<=${TARGET_P95_MS}`],
         'http_req_duration{scenario:main,page:first}': ['p(95)>=0'],
         'http_req_duration{scenario:main,page:next}': ['p(95)>=0'],
         'http_req_duration{scenario:filter}': ['p(95)>=0'],
@@ -141,6 +143,10 @@ export function handleSummary(data) {
         const v = values(`checks{scenario:${name}}`);
         return `${v.fails === undefined ? '-' : v.fails} / ${(v.passes || 0) + (v.fails || 0)}`;
     };
+    const p95 = values('http_req_duration{scenario:main}')['p(95)'];
+    const checks = values('checks{scenario:main}');
+    // 준비 단계에서 멈추면 요청이 0건이다. 이때를 만족으로 보지 않는다
+    const met = checks.passes > 0 && checks.fails === 0 && p95 <= TARGET_P95_MS;
     // data에는 setup이 돌려준 API 키도 들어 있으므로 통째로 출력하지 않는다
     return {
         stdout: [
@@ -156,6 +162,7 @@ export function handleSummary(data) {
             row('왕복 시간 기준', 'page:ping'),
             '',
             `실패한 확인: 본 측정 ${failed('main')}, 필터 ${failed('filter')}`,
+            `목표 (본 측정 p95 ${TARGET_P95_MS}ms 이하, 실패 0): ${met ? '만족' : '미달'}`,
             '',
         ].join('\n'),
     };

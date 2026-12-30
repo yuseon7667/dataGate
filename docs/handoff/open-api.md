@@ -73,7 +73,7 @@
 - [x] NFR-03 k6 부하 측정 (12/30, EC2, README). VU 50 × 5분: 251.7 TPS, p95 376ms, 실패 0. 드문 값 필터는 VU 5에서 p95 591ms
   - `scripts/ec2-k6-env.sh`(서버에 임시 앱), `scripts/k6/open-api.js`(PC에서 부하). 임시 앱은 `Server: datagate-perf` 헤더를 보내고, k6는 이 헤더가 없으면(운영 앱이면) 시작하지 않는다
   - 측정 직후 여유 메모리 521MB / 1.9GB, 스왑 90MB
-- [ ] NFR-03 목표 수치 정하기 (첫 측정 뒤에 정하기로 함)
+- [x] NFR-03 목표: VU 50 × 5분에서 p95 500ms 이하, 실패 0건 (12/30 사용자 결정). `open-api.js`의 threshold로 넣음
 
 ## 결정사항
 

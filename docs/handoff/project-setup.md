@@ -67,7 +67,7 @@
 ## 남은 것
 
 - [ ] 12/16 일정의 "통합 테스트 기본 클래스": Testcontainers 세팅은 이미 끝났다. 테스트마다 반복되는 `@SpringBootTest @ActiveProfiles("test") @Import(...) @Transactional`을 묶을지 그때 정한다
-- [ ] 12/13 README 갱신 (구성도, 실행법)
+- [x] README 갱신 (12/30, DOC-01): 구성도, 배포 흐름, 커버리지, 성능 목표. 비용은 실제 청구액 없이 배포 안내로 연결
 - [ ] `docs/ai-log.md`: W48 칸이 비어 있다. 이번 주(W50) 기록도 필요
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [x] 4주차: Dockerfile(멀티스테이지), 전체 compose, 컨테이너 헬스체크 (12/29)

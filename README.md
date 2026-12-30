@@ -4,7 +4,48 @@
 
 ## 구성도
 
-(작성 예정)
+```mermaid
+flowchart LR
+    provider["제공 테넌트<br/>데이터셋 등록·승인"]
+    consumer["이용 테넌트<br/>활용 신청·키 발급"]
+    client["외부 프로그램<br/>데이터 조회<br/>파일 다운로드"]
+
+    subgraph ec2["EC2 t3.small (Docker Compose)"]
+        subgraph app["Spring Boot 앱"]
+            admin["관리 API<br/>JWT 인증<br/>테넌트 필터"]
+            open["Open API<br/>API 키 인증<br/>사용량 제한"]
+            jobs["예약 작업<br/>다운로드 파일 생성<br/>키 만료<br/>사용량 집계"]
+        end
+        mysql[("MySQL 8.4<br/>데이터 · 작업 큐")]
+        redis[("Redis 7<br/>키별 하루 호출 수")]
+        files[("디스크 볼륨<br/>다운로드 파일")]
+    end
+
+    provider --> admin
+    consumer --> admin
+    client -->|X-API-Key| open
+    admin --> mysql
+    open --> mysql
+    open --> redis
+    open -->|파일 받기| files
+    jobs --> mysql
+    jobs --> redis
+    jobs --> files
+```
+
+- **관리 API와 Open API는 인증을 나눴다.** 관리 API(`/api/**`)는 JWT로 로그인한 회원이 쓰고, 테넌트 필터가 다른 테넌트의 데이터를 막는다. Open API(`/open-api/**`)는 API 키로만 쓰고, 키에 묶인 데이터셋 하나만 조회한다
+- **사용량 제한은 Redis로 센다.** Redis가 멈추면 제한 없이 응답한다. 제한보다 조회가 되는 것을 우선했다
+- **다운로드는 비동기다.** 요청하면 작업만 MySQL에 넣고 202로 답한다. 예약 작업이 `SELECT ... FOR UPDATE SKIP LOCKED`로 꺼내 파일을 만든다
+
+배포 흐름:
+
+```mermaid
+flowchart LR
+    merge["main 머지"] --> ci["CI<br/>빌드 · 테스트"] --> image["이미지 빌드"] --> ghcr[("GHCR")]
+    image --> ssm["AWS SSM<br/>배포 명령"] --> server["EC2<br/>앱 교체 · 헬스체크"]
+    ghcr -.->|이미지 받기| server
+    server -->|정상이 되지 않으면| rollback["이전 버전으로<br/>되돌림"]
+```
 
 ## 기술 스택
 
@@ -48,6 +89,9 @@ main에 머지하면 GitHub Actions가 CI를 통과한 커밋으로 이미지를
 ./gradlew jacocoTestReport     # build/reports/jacoco/test/html
 ./gradlew perfTest             # 성능 측정(@Tag("perf"))만 실행. 기본 test에서는 빠진다
 ```
+
+- 테스트 635개, JaCoCo 라인 커버리지 96.8% (1,674/1,730줄, 2026-12-29). 목표는 60% 이상
+- 테넌트 격리·락·사용량 제한은 Testcontainers로 실제 MySQL·Redis를 띄워 시험한다. PR마다 CI가 전체 테스트를 실행한다
 
 ## 측정 수치
 
@@ -152,6 +196,7 @@ main에 머지하면 GitHub Actions가 CI를 통과한 커밋으로 이미지를
 | - 다음 페이지 (커서) | | 189ms | 377ms | 460ms | |
 | 드문 값 필터 (VU 5, 1분) | 12.3 | 387ms | 591ms | 640ms | 0 / 739 |
 
+- **목표: 같은 조건(VU 50, 5분)에서 p95 500ms 이하, 실패 0건.** 첫 측정 뒤에 정했고 지금은 만족한다. `open-api.js`가 이 기준을 넘으면 실패로 끝난다. 필터 조회에는 시간 목표를 두지 않았다
 - 응답 시간에는 인터넷 왕복이 들어 있다. DB를 쓰지 않는 헬스체크가 p50 10ms였다
 - CPU가 한계로 보인다. 10초마다 잰 상위 10% 지점이 앱 143%, MySQL 63%로, 더하면 vCPU 2개(200%)에 가깝다. Redis는 3%였다
 - 첫 페이지와 다음 페이지의 시간이 같다. 다만 앞쪽 두 페이지만 쟀으므로 깊은 페이지에서도 같은지는 재지 않았다
@@ -159,4 +204,4 @@ main에 머지하면 GitHub Actions가 CI를 통과한 커밋으로 이미지를
 
 ## 비용
 
-(작성 예정)
+EC2 서버, 디스크, 공인 IP에서 요금이 나온다. 쓰지 않을 때는 서버를 중지한다. 어림잡은 금액과 끄는 방법은 [docs/deploy-ec2.md](docs/deploy-ec2.md#끄기와-비용)에 있다.
