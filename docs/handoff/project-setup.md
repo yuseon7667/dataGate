@@ -72,7 +72,8 @@
   - 소재 예: gradlew 실행 권한 누락으로 CI 실패, 테스트에서 1차 캐시 때문에 예전 상태가 보일 뻔한 것
 - [x] 4주차: Dockerfile(멀티스테이지), 전체 compose, 컨테이너 헬스체크 (12/29)
 - [x] 12/30 EC2 수동 배포와 외부에서 API 흐름 확인 (배포 12/29, 확인 12/30)
-- [ ] CD(GHCR → SSM → EC2, NFR-05). 워크플로와 `scripts/deploy.sh`는 작성함 (12/30). `docs/deploy-cd.md`대로 AWS·GitHub 설정, 첫 배포, 되돌리기 확인이 남음
+- [x] CD(GHCR → SSM → EC2, NFR-05, [#58](https://github.com/yuseon7667/dataGate/pull/58)). 12/30 머지로 첫 자동 배포 성공. 이미지 빌드 약 2분 20초, 서버 교체와 확인 약 40초. 배포 뒤 `smoke-test.ps1` 25개 성공
+  - 되돌리기는 로컬의 가짜 서버에서만 확인했다. EC2에서는 아직 일부러 실패시켜 보지 않음
 - [ ] HTTPS (도메인을 정한 뒤). 그전에는 가짜 데이터만 쓴다
 - [x] EC2에서 배치 크기와 다운로드 시간 재측정 (12/30, `scripts/ec2-perf.sh`, README). 배치 크기 5,000 유지
   - 측정 직후 메모리: 앱 492MB, MySQL 277MB, 여유 643MB / 1.9GB, 스왑 328MB 사용. `-Xmx512m`은 그대로 둔다
