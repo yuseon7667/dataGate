@@ -74,6 +74,8 @@ DB_PASSWORD=$(random_hex)
 DB_ROOT_PASSWORD=$(random_hex)
 JWT_SECRET=$(random_hex)$(random_hex)
 EOF
+# 자동 배포 뒤에는 운영 이미지가 .env의 APP_IMAGE에 있다. 같은 이미지로 잰다
+[ ! -f .env ] || grep "^APP_IMAGE=" .env >> "$WORK/perf.env" || true
 cat > "$WORK/override.yml" <<'EOF'
 services:
   mysql: { restart: "no" }
