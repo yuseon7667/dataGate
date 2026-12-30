@@ -39,6 +39,8 @@ docker compose --profile app down            # 전부 내리기. 데이터는 �
 
 EC2(t3.small, 서울) 한 대에 `docker-compose.prod.yml`로 앱·MySQL·Redis를 띄운다. 외부에는 앱(80)만 연다. 서버 만들기부터 확인까지의 순서는 [docs/deploy-ec2.md](docs/deploy-ec2.md)에 있다.
 
+main에 머지하면 GitHub Actions가 CI를 통과한 커밋으로 이미지를 만들어 GHCR에 올리고, AWS SSM으로 서버의 앱을 교체한다. 새 버전이 정상이 되지 않으면 이전 버전으로 되돌린다. 설정과 사용법은 [docs/deploy-cd.md](docs/deploy-cd.md)에 있다.
+
 ## 테스트
 
 ```bash

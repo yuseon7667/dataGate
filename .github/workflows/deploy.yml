@@ -1,0 +1,152 @@
+name: Deploy
+
+# main의 CI가 통과하면 이미지를 GHCR에 올리고 EC2의 앱을 교체한다 (NFR-05).
+# 서버가 꺼져 있으면 이미지만 올린다. 켠 뒤 Actions 탭에서 Run workflow로 다시 배포한다.
+# AWS 설정은 docs/deploy-cd.md
+on:
+  workflow_run:
+    workflows: [ CI ]
+    types: [ completed ]
+  workflow_dispatch:
+
+# 배포는 한 번에 하나만. 진행 중인 배포를 끊지 않는다
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/yuseon7667/datagate
+  AWS_REGION: ap-northeast-2
+  # workflow_run에서 github.sha는 main의 최신 커밋이라 CI가 통과한 커밋과 다를 수 있다
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  image:
+    # 공개 저장소라 포크 PR의 CI도 workflow_run을 일으킨다. main에 push된 실행만 받는다
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: CI를 통과한 커밋인지 확인 (직접 실행할 때)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)
+          [ "$count" -gt 0 ] || { echo "::error::이 커밋은 CI를 통과하지 않았습니다"; exit 1; }
+
+      # 배포 권한이 걸린 워크플로라 액션은 태그가 아니라 커밋으로 고정한다
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # 앱이 안 바뀌었으면(문서만 수정 등) 캐시 덕분에 같은 다이제스트가 나오고, 서버는 앱을 재시작하지 않는다.
+      # provenance에는 실행 정보가 들어가 매번 다이제스트가 달라지므로 끈다
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:${{ env.SHA }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # AWS 키를 저장하지 않고 임시 자격 증명을 받는다 (OIDC)
+    env:
+      INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: 서버가 켜져 있는지 확인
+        id: server
+        run: |
+          read -r state ip < <(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].[State.Name,PublicIpAddress]' --output text)
+          echo "서버 상태: $state"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          if [ "$state" != running ]; then
+            echo "::warning::서버가 꺼져 있어 이미지만 올렸습니다. 서버를 켠 뒤 Run workflow로 다시 배포하세요"
+          fi
+
+      - name: 앱 교체
+        if: steps.server.outputs.state == 'running'
+        run: |
+          # SSM은 root로 실행하므로 파일을 만든 뒤 ubuntu 사용자로 바꿔 배포한다
+          dir=/home/ubuntu/datagate/.deploy
+          jq -n --arg dir "$dir" --arg image "$IMAGE@$DIGEST" \
+            --arg script "$(base64 -w0 scripts/deploy.sh)" \
+            --arg compose "$(base64 -w0 docker-compose.prod.yml)" \
+            '{executionTimeout: ["900"], commands: [
+              "set -e",
+              "install -d -o ubuntu -g ubuntu -m 700 \($dir)",
+              "echo \($script) | base64 -d > \($dir)/deploy.sh",
+              "echo \($compose) | base64 -d > \($dir)/docker-compose.yml",
+              "chown ubuntu:ubuntu \($dir)/deploy.sh \($dir)/docker-compose.yml",
+              "sudo -u ubuntu -H bash \($dir)/deploy.sh \($image) \($dir)/docker-compose.yml"
+            ]}' > params.json
+
+          id=$(aws ssm send-command --document-name AWS-RunShellScript --instance-ids "$INSTANCE_ID" \
+            --timeout-seconds 60 --comment "datagate ${SHA::7}" --parameters file://params.json \
+            --query Command.CommandId --output text)
+
+          status=Pending
+          for _ in $(seq 190); do
+            sleep 5
+            # 보낸 직후에는 조회 대상이 아직 없을 수 있다
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case $status in Pending | InProgress | Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          [ "$status" = Success ] || { echo "::error::배포가 끝나지 않았거나 실패했습니다 ($status)"; exit 1; }
+
+      - name: 밖에서 접속되는지 확인
+        if: steps.server.outputs.state == 'running'
+        env:
+          SERVER_IP: ${{ steps.server.outputs.ip }}
+        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors --max-time 10 "http://$SERVER_IP/actuator/health/readiness"
