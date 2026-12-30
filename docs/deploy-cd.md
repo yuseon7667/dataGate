@@ -127,12 +127,11 @@ GitHub 저장소 → **Settings → Secrets and variables → Actions → New re
 
 비밀번호는 아니지만 공개 저장소의 로그에 보이지 않게 Secret으로 넣는다.
 
-### 6. 첫 배포와 이미지 공개
+### 6. 첫 배포
 
-1. PR을 머지하면 CI → Deploy가 차례로 돈다. **첫 배포는 `이미지를 받지 못했습니다`로 실패하는 것이 정상이다.** 새 이미지는 비공개로 만들어지기 때문이다. 앱은 그대로 돈다.
-2. GitHub 프로필 → **Packages** → `datagate` → **Package settings** → **Change visibility** → **Public**. 이미지에는 `.env`가 들어 있지 않다. 한 번 공개하면 다시 비공개로 바꿀 수 없다.
-3. 저장소 → **Actions** → **Deploy** → **Run workflow** (main)
-4. 성공하면 내 PC에서 `scripts/smoke-test.ps1`을 실행해 확인한다.
+1. PR을 머지하면 CI → Deploy가 차례로 돈다. 이미지 빌드까지 3분, 서버 교체는 1분이 안 걸린다 (12/30 첫 배포 기준, CI 제외).
+2. 서버는 로그인 없이 이미지를 받으므로 GHCR 패키지가 공개여야 한다. 12/30에는 따로 바꾸지 않아도 공개 상태였다. 비공개라면 GitHub 프로필 → **Packages** → `datagate` → **Package settings** → **Change visibility**에서 공개로 바꾸고 **Actions → Deploy → Run workflow**를 누른다. 이미지에는 `.env`가 들어 있지 않다.
+3. 성공하면 내 PC에서 `scripts/smoke-test.ps1`을 실행해 확인한다.
 
 ---
 
