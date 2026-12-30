@@ -105,7 +105,7 @@
 
 ## 남은 것
 
-- [ ] **배치 크기 EC2 재측정**: 12/17에 로컬 측정 기준으로 5,000으로 정했다. EC2 배포 후 같은 조건으로 다시 재서 확인하고 README 수치를 고친다
+- [x] **배치 크기 EC2 재측정** (12/30, `scripts/ec2-perf.sh`): 500 3.9초, 1,000 3.7초, 5,000 3.7초로 차이가 편차 안이다. 5,000 유지. 로컬에서 컸던 차이는 Windows 앱과 Docker Desktop DB 사이의 왕복 비용이었다
 - [ ] PUBLISHED 재업로드로 컬럼(std_name)이 바뀌면 Open API 이용자 스키마가 깨질 수 있다. FR-08 때 정책 검토 (컬럼 변경 거부 / 버전별 스키마 등)
   - FR-08(12/21): 정책은 **보류** (사용자 결정). 커서에 datasetVersion을 넣어 재업로드 뒤 다음 페이지는 409 `CURSOR_EXPIRED`로 막는 것까지만 했다 (open-api.md 결정 9·B-E). 검토할 내용은 아래 "보류: PUBLISHED 재업로드 정책"
 - [x] 데이터셋 목록 API + N+1 재현·해결 (NFR-02) — 12/17 PR #25 머지 (`f852718`)
@@ -223,7 +223,7 @@ std_name은 헤더만이 아니라 **추론된 타입과 컬럼 위치**에도 �
 - `clearColumns()`와 `addColumn()` 사이의 `em.flush()`를 지우지 않는다. 지우면 Hibernate가 INSERT를 DELETE보다 먼저 실행해 UNIQUE에 걸린다 (`DatasetUploadServiceTest.reuploadReplaces`가 잡는다)
 - 업로드 서비스 테스트는 @Transactional이 없다(실제 커밋·롤백 확인용). 새 테스트를 추가하면 `@AfterEach` 정리에 맞춰 데이터를 만든다
 - 413은 MockMvc로 재현되지 않는다. 한도 관련 테스트는 `DatasetUploadSizeLimitTest`(RANDOM_PORT)에 둔다
-- 성능 측정 숫자는 로컬 Docker Desktop 기준이다. EC2 배포 후 다시 재서 README를 고친다
+- 성능 측정 숫자는 로컬과 EC2 값이 README에 따로 있다. 로컬 `perfTest`는 앱이 Windows, DB가 Docker Desktop이라 왕복 비용이 실제보다 크게 나온다
 - 이름 길이 검증은 `Dataset.normalizeName`에만 둔다. DTO에 `@Size`를 추가하지 않는다
 - 이름 중복은 DB collation(`utf8mb4_unicode_ci`)이 대소문자를 무시해서 판단한다. 앱에서 따로 소문자로 바꿔 비교하지 않는다 (헤더 중복 검사는 예외. 위 결정사항 참고)
 - `default_batch_fetch_size: 100` 때문에 N+1이 그대로는 안 보인다. 재현은 `DatasetListNPlusOneTest`처럼 별도 컨텍스트에서 1로 낮춘다
