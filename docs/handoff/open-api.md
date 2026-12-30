@@ -70,6 +70,10 @@
 - [x] PR B [#41](https://github.com/yuseon7667/dataGate/pull/41) 머지 (12/21, `0b2a48f`). 이슈 #8 닫힘
 - [x] Notion ① 12/22 항목에 "QueryDSL 대신 JdbcTemplate" 메모 추가 (12/21)
 - [x] `api-application.md`(넘길 것 2개), `tenant-isolation.md`(나중에 정할 것) 갱신, `dataset.md`에 재업로드 정책 보류와 검토 메모 추가 (12/21)
+- [x] NFR-03 k6 부하 측정 (12/30, EC2, README). VU 50 × 5분: 251.7 TPS, p95 376ms, 실패 0. 드문 값 필터는 VU 5에서 p95 591ms
+  - `scripts/ec2-k6-env.sh`(서버에 임시 앱), `scripts/k6/open-api.js`(PC에서 부하). 임시 앱은 `Server: datagate-perf` 헤더를 보내고, k6는 이 헤더가 없으면(운영 앱이면) 시작하지 않는다
+  - 측정 직후 여유 메모리 521MB / 1.9GB, 스왑 90MB
+- [ ] NFR-03 목표 수치 정하기 (첫 측정 뒤에 정하기로 함)
 
 ## 결정사항
 
@@ -124,4 +128,4 @@
 - `ApiKeyAuthenticationFilter`, `OpenApiSecurityConfig`의 필터는 `@Component`로 만들지 않는다 (서블릿 필터로 중복 등록됨)
 - data_row 필터 비교에서 `COLLATE utf8mb4_0900_bin`을 빼지 않는다. 빼면 뒤 공백이 무시된다 (학습 테스트로 고정)
 - 행 조회 서비스에서 데이터셋 버전과 행은 같은 readOnly 트랜잭션에서 읽는다. 트랜잭션을 나누면 페이지에 두 버전이 섞일 수 있다
-- 성능: 필터가 있으면 데이터셋 행을 앞에서부터 훑으며 JSON을 비교한다. 조건에 맞는 행이 드물면 끝까지 읽는다. NFR-03 k6 측정 때 확인
+- 성능: 필터가 있으면 데이터셋 행을 앞에서부터 훑으며 JSON을 비교한다. 조건에 맞는 행이 드물면 끝까지 읽는다. NFR-03 측정(12/30)에서 10만 행 기준 VU 5에 p95 591ms
